@@ -22,6 +22,8 @@ type Car = {
   offerPrice1?: number | null;
   offerPrice2?: number | null;
   offerPrice3?: number | null;
+  availableOfferPrices?: number[];
+  pricingView?: "STANDARD" | "DEALER_ARVE";
   priceEur?: number | null;
   color?: string | null;
   transmission?: string | null;
@@ -225,31 +227,44 @@ export default function CarDetail() {
 }
 
   async function loadCar() {
-    try {
-      setLoading(true);
-      setErr(null);
+  try {
+    setLoading(true);
+    setErr(null);
 
-      const { data } = await http.get<Car>(`/cars/${id}`);
-      setCar(data);
+    const token = isSignedIn ? await getToken() : null;
 
-      const sold =
-        data?.marketStatus === "SOLD_PENDING_REMOVAL" ||
-        data?.marketStatus === "REMOVED_AFTER_SALE" ||
-        data?.paymentStatus === "SOLD";
+    const { data } = await http.get<Car>(`/cars/${id}`, {
+      ...(token
+        ? {
+            headers: {
+              Authorization: `Bearer ${token}`,
+            },
+          }
+        : {}),
+    });
 
-      const owner =
-        isSignedIn && !!clerkUserId && data?.owner?.clerkId === clerkUserId;
+    setCar(data);
 
-      if (sold && !owner) {
-        await loadAlternatives(data.id);
-        setSoldPopupOpen(true);
-      }
-    } catch (e: any) {
-      setErr(e?.response?.data?.error || "Errore caricamento");
-    } finally {
-      setLoading(false);
+    const sold =
+      data?.marketStatus === "SOLD_PENDING_REMOVAL" ||
+      data?.marketStatus === "REMOVED_AFTER_SALE" ||
+      data?.paymentStatus === "SOLD";
+
+    const owner =
+      isSignedIn &&
+      !!clerkUserId &&
+      data?.owner?.clerkId === clerkUserId;
+
+    if (sold && !owner) {
+      await loadAlternatives(data.id);
+      setSoldPopupOpen(true);
     }
+  } catch (e: any) {
+    setErr(e?.response?.data?.error || "Errore caricamento");
+  } finally {
+    setLoading(false);
   }
+}
 
   useEffect(() => {
     loadCar();
@@ -701,7 +716,11 @@ export default function CarDetail() {
         {showOfferPopup && (
           <AscariPopup
             title="Fai un'offerta"
-            message="Seleziona uno dei prezzi proposti dal proprietario:"
+            message={
+              currentCar.pricingView === "DEALER_ARVE"
+                ? "Come concessionario visualizzi il prezzo di ritiro ARVE riservato alla rete dealer."
+                : "Seleziona uno dei prezzi proposti dal proprietario:"
+            }
             variant="info"
             confirmText="Chiudi"
             onClose={() => setShowOfferPopup(false)}
@@ -713,20 +732,31 @@ export default function CarDetail() {
                 display: "flex",
                 gap: 12,
                 flexWrap: "wrap",
+                justifyContent: "center",
+                alignItems: "center",
+                width: "100%",
               }}
             >
-              {[currentCar.offerPrice1, currentCar.offerPrice2, currentCar.offerPrice3]
-                .filter((p) => p != null)
-                .map((p, i) => (
-                  <button
-                    key={i}
-                    className="btn secondary"
-                    onClick={() => sendOffer(Number(p))}
-                    style={{ minWidth: 120 }}
-                  >
-                    {p} €
-                  </button>
-                ))}
+              {(currentCar.availableOfferPrices?.length
+                ? currentCar.availableOfferPrices
+                : [
+                    currentCar.offerPrice1,
+                    currentCar.offerPrice2,
+                    currentCar.offerPrice3,
+                  ].filter((p): p is number => p != null)
+              ).map((p, i) => (
+                <button
+                  key={i}
+                  className="btn secondary"
+                  onClick={() => sendOffer(Number(p))}
+                  style={{
+                    minWidth: 120,
+                    textAlign: "center",
+                  }}
+                >
+                  {p} €
+                </button>
+              ))}
             </div>
           </AscariPopup>
         )}

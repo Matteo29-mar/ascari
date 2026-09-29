@@ -3074,6 +3074,27 @@ button.primary{
   gap: 12px;
 }
 
+.offer-price-list {
+  display: flex;
+  justify-content: center;
+  align-items: center;
+  flex-wrap: wrap;
+  gap: 12px;
+  width: 100%;
+  margin-top: 14px;
+}
+
+.offer-price-btn {
+  min-width: 110px;
+  text-align: center;
+}
+
+.dealer-offer-note {
+  text-align: center;
+  margin-top: 10px;
+  margin-bottom: 8px;
+}
+
 .ascari-offer-price-item {
   border: 1px solid rgba(148, 163, 184, 0.18);
   border-radius: 18px;

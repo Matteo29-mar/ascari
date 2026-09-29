@@ -1,10 +1,12 @@
 import {
   ArveComparableItem,
+  ArveDealerReferenceItem,
   ArveMarketReferenceItem,
   ArvePricingInput,
   ArvePricingResult,
 } from "../../types/arvePricing";
 import { summarizeMarketReferences } from "./marketReferenceService";
+import { summarizeDealerReferences } from "./dealerReferenceService";
 
 function roundToNearest50(value: number): number {
   return Math.max(50, Math.round(value / 50) * 50);
@@ -98,12 +100,14 @@ export function localFallbackAnalysis(
   input: ArvePricingInput,
   privateMatches: ArveComparableItem[],
   marketReferences: ArveMarketReferenceItem[],
+  dealerReferences: ArveDealerReferenceItem[],
   reason?: string
 ): ArvePricingResult {
   const originalReference = getOriginalReference(input);
   const privateMedian = weightedMedianPrivate(privateMatches);
   const marketSummary = summarizeMarketReferences(marketReferences);
   const marketMedian = marketSummary.median;
+  const dealerSummary = summarizeDealerReferences(dealerReferences);
 
   const pStrength = privateMedian ? privateStrength(privateMatches) : 0;
   const mStrength = marketMedian ? marketStrength(marketReferences) : 0;
@@ -123,6 +127,30 @@ export function localFallbackAnalysis(
   const democraticPrice = roundToNearest50(basePrice * inspectionFactor);
   const reservePrice = roundToNearest50(democraticPrice * 0.92);
   const quickSalePrice = roundToNearest50(democraticPrice * 0.84);
+
+  const dealerBase = dealerSummary.median ?? quickSalePrice * 0.86;
+  const dealerPurchasePrice = roundToNearest50(
+    Math.min(quickSalePrice, Math.max(250, dealerBase))
+  );
+  const dealerReferenceMins = dealerReferences.map((item) => item.withdrawalMin);
+  const dealerReferenceMaxs = dealerReferences.map((item) => item.withdrawalMax);
+  const dealerMarketMin = roundToNearest50(
+    dealerReferenceMins.length
+      ? percentile(dealerReferenceMins, 0.3)
+      : dealerPurchasePrice * 0.9
+  );
+  const dealerMarketMax = roundToNearest50(
+    dealerReferenceMaxs.length
+      ? percentile(dealerReferenceMaxs, 0.7)
+      : dealerPurchasePrice * 1.08
+  );
+  const dealerConfidence = Math.min(
+    0.9,
+    0.16 +
+      dealerReferences.length * 0.025 +
+      dealerReferences.filter((item) => item.quality === "VERIFIED").length * 0.08 +
+      dealerSummary.quality * 0.28
+  );
 
   const privatePrices = privateMatches.map((item) => item.observedPriceEur);
   const referenceMins = marketReferences.map((item) => item.priceMin);
@@ -221,6 +249,13 @@ export function localFallbackAnalysis(
     marketReferenceMatchesCount: marketReferences.length,
     marketReferenceQuality: marketSummary.quality,
     marketReferenceMedian: marketSummary.median,
+    dealerPurchasePrice,
+    dealerMarketMin: Math.min(dealerMarketMin, dealerPurchasePrice),
+    dealerMarketMax: Math.max(dealerMarketMax, dealerPurchasePrice),
+    dealerConfidence,
+    dealerReferenceMatchesCount: dealerReferences.length,
+    dealerReferenceQuality: dealerSummary.quality,
+    dealerReferenceMedian: dealerSummary.median,
     sourceType,
     modelUsed: null,
     promptVersion: process.env.ARVE_PROMPT_VERSION || "ascari-arve-v2",
@@ -229,6 +264,7 @@ export function localFallbackAnalysis(
     totalTokens: null,
     comparableItems: privateMatches,
     marketReferenceItems: marketReferences,
+    dealerReferenceItems: dealerReferences,
     rawResponseJson: reason ? { fallbackReason: reason } : null,
   };
 }

@@ -1125,3 +1125,79 @@ sal 21/08/2026
 1. possibilità di inserimento excel simile prezzo di ritiro per il concessionario (da Mattia) inserire nella parte del concessionario quando posta usato, non nel privato 
     concessionario ( 4 prezzi incluso nel 125 euro ) e privato 3 prezzi 
 2. periziatore possibilià carica foto con danni dentro il pdf del resoconto.
+
+
+sal 13/09/2026
+- sentire come funzionano i multipubblicatori (Mattia)
+- non c'è creazione del gestione del multipubblicatore e capire come vengono messe poi su ascari
+- integrare prezzi ritiro arve, integrare con arve e usare Excel vecchio di vendita e questo di ritiro degli operatori(concessionari)
+	ed è il prezzo di ritiro -> modifica lato arve e prezzo suggerito, quindi scheda dei prezzi che suggerisco con prezzi vendita
+	privata e ritiro concessionario
+- premium, tipo di prodotto che tratta (esempio auto tedesche) e gli arriva la notifica su nuove auto nel mercato 
+- tabellari, competitor 
+	subito.it -> 1200 euro al mese solo auto 
+	autoscout24 -> 70 auto, 3000 al mese , per 150 annunci 6000 euro 
+- arve carica auto vere
+- errori lato test concessionario va in errore, auto caricata arve lavora ma non da il prezzo suggerito, nuovo token resend email, 
+
+
+update 13/09/2026
+test iniziali lato local
+    - offerta di un auto da account x a y, mandata offerta
+    - richiesta di perizia, dovuto andare sul periziatore ed allargare il raggio, funziona allargando il 
+        raggio di azione si trovano, mandata perizia
+    - perizia effettuata, segnati tutti i puntini e creato perizia e caricata sul profilo dell'auto
+    - perizia si scarica e il flag periziata appare
+    - il tasto cashout lato periziatore funziona
+    - importi lato compratore e venditore aggiornati
+    - pagamento effettuato e anche rifiutato
+    - generazioni dei resoconto lato compratore
+    - lato venditore flag corretto di eliminazione della card in automatico dopo tot giorni
+    - lato concessionario e abbonamento fatta la richiesta per il piano da 125 euro e va, adesso si vede
+        la dashboard con i dispositivi e le statistiche
+    - funziona il tasto dell'alternativa dell'auto praticamente se stai visualizzando un'auto e fai un'azione
+        ma quell'auto viene venduta ti appaiono delle alternative
+    - creazione della recensione sulla concessionaria lato venditore e le vedo da senza account e con altri
+        account 
+
+cosa da sistemare/ aggiungere
+    - non capisco perchè nella chat c'è un comportamento per cui quando apro la tendina del pagamento vada 
+        in giù in continuazione
+    - inserire nel pdf del resoconto del periziatore la foto dell'anterpima dell'auto e dare la possibilià
+        di caricare le foto dell'auto dentro la perizia
+    - nello storico di vendita tra compratore e venditore inserire solo la foto dell'anterprima dell'auto
+        venduta
+    - lato concessionario se sono nel premium posso impostare delle ricerche personalizzate nella home
+        esempio (prezzo sotto 150000 euro, km sotto i 20000 e solo auto marca ferrari e modello 458 )
+        sarebbe un filtro che tieni salvato e ricevi notifiche quando dei requisiti rispettano le richieste
+        però c'è una roba in più che lo differenza da un filtro classico, viene preso come punto di partenza
+        la concessionaria nella vista di questo filtro e puoi decidere il raggio di azione esempio 70 km, Così
+        ti escono solo le auto dentro il tuo raggio e non dall'altra parte del mondo.
+    - modificare i prezzi degli abbonamenti ascari starter da 50 al mese 200 euro al mese e ADVANCED da
+        125 euro a 400 euro al mese
+    - integrare prezzi ritiro arve, integrare con arve e usare Excel vecchio di vendita e questo di 
+        ritiro degli operatori(concessionari) e quando viene postato appariranno 4 prezzi: 3 che sono per I
+        privati e le loro offerte che possono fare e 1 prezzo che è quello di ritiro immediato dei concessionari
+        ci saranno due viste per i prezzi, se sei privato vedi quelli del privato (3) se sei un concessionario 
+        vedi solo il prezzo di ritiro e ricevi offerte
+    - quando creo un'auto nuova appare il log di arve su openai ma sulla web app non appare più 
+    - da vedere perchè certi indirizzi di luoghi non li prende come suggerimenti
+
+info
+    - stripe pe vedere dove prende per i cashout periziatore transazioni-> trasferimenti
+    - carta test
+        - accettata 4242 4242 4242 4242 01/28 123
+        - rifiutata 4000 0000 0000 0002 01/28 123
+
+
+update 17/09/2026
+eseguito aggiunta excel ritiro concessionari
+
+
+sal 18/09/2026
+- trasporti per concessionari e privati
+- dashboard per il mini passaggio di proprieta in contatto dentro ascari con azienda che fa questo (me lo dice mattia)
+
+sal 25/09/2026
+- inserire trasportatori come se fosse un periziatore, schermata simile ma trasportatore
+- Mattia deve finire di vedere il contratto prox settimana ci sentiamo per firmare e poi sentiamo fiscozen 

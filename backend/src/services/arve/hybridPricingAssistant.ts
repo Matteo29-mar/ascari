@@ -11,6 +11,10 @@ import {
   findMarketReferenceMatches,
   summarizeMarketReferences,
 } from "./marketReferenceService";
+import {
+  findDealerReferenceMatches,
+  summarizeDealerReferences,
+} from "./dealerReferenceService";
 
 export function buildArvePricingInputFromCar(car: any): ArvePricingInput {
   return {
@@ -68,6 +72,14 @@ async function persistAnalysis(
     marketReferenceQuality: result.marketReferenceQuality,
     marketReferenceMedian: result.marketReferenceMedian,
     marketReferenceItems: result.marketReferenceItems as any,
+    dealerPurchasePrice: result.dealerPurchasePrice,
+    dealerMarketMin: result.dealerMarketMin,
+    dealerMarketMax: result.dealerMarketMax,
+    dealerConfidence: result.dealerConfidence,
+    dealerReferenceMatchesCount: result.dealerReferenceMatchesCount,
+    dealerReferenceQuality: result.dealerReferenceQuality,
+    dealerReferenceMedian: result.dealerReferenceMedian,
+    dealerReferenceItems: result.dealerReferenceItems as any,
     sourceType: result.sourceType,
     modelUsed: result.modelUsed,
     promptVersion: result.promptVersion,
@@ -99,9 +111,10 @@ export async function analyzeHybridPrice(
   prisma: PrismaClient,
   input: ArvePricingInput
 ): Promise<ArvePricingResult> {
-  const [privateMatches, marketReferences] = await Promise.all([
+  const [privateMatches, marketReferences, dealerReferences] = await Promise.all([
     findPrivateDatasetMatches(prisma, input, input.carId),
     findMarketReferenceMatches(prisma, input),
+    findDealerReferenceMatches(prisma, input),
   ]);
 
   let result: ArvePricingResult;
@@ -116,6 +129,7 @@ export async function analyzeHybridPrice(
       input,
       privateMatches,
       marketReferences,
+      dealerReferences,
       analysisError
     );
   } else {
@@ -124,6 +138,7 @@ export async function analyzeHybridPrice(
         input,
         privateMatches,
         marketReferences,
+        dealerReferences,
       });
       result = normalizeAndValidateArveResult(input, result);
     } catch (error) {
@@ -138,6 +153,7 @@ export async function analyzeHybridPrice(
           input,
           privateMatches,
           marketReferences,
+          dealerReferences,
           analysisError
         )
       );
@@ -147,10 +163,13 @@ export async function analyzeHybridPrice(
   await persistAnalysis(prisma, input, result, analysisError);
 
   const marketSummary = summarizeMarketReferences(marketReferences);
+  const dealerSummary = summarizeDealerReferences(dealerReferences);
   console.log(
     `[ARVE] carId=${input.carId} source=${result.sourceType} privateMatches=${result.privateMatchesCount} marketRefs=${result.marketReferenceMatchesCount} marketQuality=${Math.round(
       marketSummary.quality * 100
-    )}% model=${result.modelUsed || "local"} tokens=${
+    )}% dealerRefs=${result.dealerReferenceMatchesCount} dealerQuality=${Math.round(
+      dealerSummary.quality * 100
+    )}% dealerPrice=${result.dealerPurchasePrice} model=${result.modelUsed || "local"} tokens=${
       result.totalTokens ?? 0
     } confidence=${result.confidence.toFixed(2)}`
   );

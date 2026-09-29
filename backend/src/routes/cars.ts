@@ -121,6 +121,11 @@ async function getDbUserFromClerk(req: express.Request) {
 
   return prisma.user.findUnique({
     where: { clerkId: clerkUserId },
+    include: {
+      dealerProfile: {
+        select: { id: true },
+      },
+    },
   });
 }
 
@@ -433,6 +438,12 @@ function buildCarCardSelect(userId?: string): Prisma.CarSelect {
 
 function buildCarDetailInclude(userId?: string): Prisma.CarInclude {
   return {
+    arvePricingAnalysis: {
+      select: {
+        userDecision: true,
+        dealerPurchasePrice: true,
+      },
+    },
     owner: {
       select: {
         clerkId: true,
@@ -490,15 +501,40 @@ function mapCarCards(cars: any[], hasUser: boolean) {
   return cars.map((car) => toCarCard(car, hasUser));
 }
 
-function toCarDetail(car: any, hasUser: boolean) {
-  const { likes, ...rest } = car;
+function toCarDetail(car: any, viewer: any | null) {
+  const {
+    likes,
+    arvePricingAnalysis,
+    offerPrice1,
+    offerPrice2,
+    offerPrice3,
+    ...rest
+  } = car;
   const dealer = dealerSummaryFromCar(car);
+  const isOwner = Boolean(viewer?.id && viewer.id === car.ownerId);
+  const viewerIsDealer = Boolean(viewer?.dealerProfile);
+  const dealerArveActive =
+    !isOwner &&
+    viewerIsDealer &&
+    arvePricingAnalysis?.userDecision === "ACCEPTED" &&
+    Number(arvePricingAnalysis?.dealerPurchasePrice) > 0;
+
+  const availableOfferPrices = dealerArveActive
+    ? [Number(arvePricingAnalysis.dealerPurchasePrice)]
+    : [offerPrice1, offerPrice2, offerPrice3].filter(
+        (value): value is number => Number.isFinite(Number(value)) && Number(value) > 0
+      ).map(Number);
 
   return {
     ...rest,
+    offerPrice1: availableOfferPrices[0] ?? null,
+    offerPrice2: availableOfferPrices[1] ?? null,
+    offerPrice3: availableOfferPrices[2] ?? null,
+    availableOfferPrices,
+    pricingView: dealerArveActive ? "DEALER_ARVE" : "STANDARD",
     photos: stripBase64Photos(car.coverUrl, car.photos),
     coverUrl: isDataImage(car.coverUrl) ? null : car.coverUrl,
-    likedByMe: hasUser ? (likes?.length ?? 0) > 0 : false,
+    likedByMe: viewer ? (likes?.length ?? 0) > 0 : false,
     sellerType: dealer ? "DEALER" : "PRIVATE",
     dealer,
   };
@@ -1634,7 +1670,7 @@ router.get("/:id", async (req, res) => {
       return res.status(404).json({ error: "Car not found" });
     }
 
-    return res.json(toCarDetail(car, !!user));
+    return res.json(toCarDetail(car, user));
   } catch (err) {
     console.error("GET /api/cars/:id error:", err);
     return res.status(500).json({ error: "Error fetching car" });

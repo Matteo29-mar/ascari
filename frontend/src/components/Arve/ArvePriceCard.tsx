@@ -13,7 +13,7 @@ type Props = {
   title: string;
   description: string;
   price: number;
-  tone: 'quick' | 'reserve' | 'democratic';
+  tone: 'quick' | 'reserve' | 'democratic' | 'dealer';
 };
 
 export default function ArvePriceCard({

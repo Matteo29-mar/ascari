@@ -36,10 +36,24 @@ router.post("/", async (req, res) => {
 
     const buyer = await ensureUserInDb(clerkUserId);
 
-    const car = await prisma.car.findUnique({
-      where: { id: Number(carId) },
-      include: { owner: true },
-    });
+    const [car, buyerDealerProfile] = await Promise.all([
+      prisma.car.findUnique({
+        where: { id: Number(carId) },
+        include: {
+          owner: true,
+          arvePricingAnalysis: {
+            select: {
+              userDecision: true,
+              dealerPurchasePrice: true,
+            },
+          },
+        },
+      }),
+      prisma.dealerProfile.findUnique({
+        where: { userId: buyer.id },
+        select: { id: true },
+      }),
+    ]);
 
     if (!car) {
       return res.status(404).json({ error: "Auto non trovata" });
@@ -59,13 +73,22 @@ router.post("/", async (req, res) => {
       });
     }
 
-    const acceptedAmounts = [car.offerPrice1, car.offerPrice2, car.offerPrice3].filter(
-      (v): v is number => typeof v === "number"
-    );
+    const dealerArveActive =
+      Boolean(buyerDealerProfile) &&
+      car.arvePricingAnalysis?.userDecision === "ACCEPTED" &&
+      Number(car.arvePricingAnalysis?.dealerPurchasePrice) > 0;
+
+    const acceptedAmounts = dealerArveActive
+      ? [Number(car.arvePricingAnalysis?.dealerPurchasePrice)]
+      : [car.offerPrice1, car.offerPrice2, car.offerPrice3].filter(
+          (v): v is number => typeof v === "number"
+        );
 
     if (!acceptedAmounts.includes(Number(amount))) {
       return res.status(400).json({
-        error: "Prezzo non valido. Devi scegliere una delle 3 offerte disponibili.",
+        error: dealerArveActive
+          ? "Prezzo non valido. Come concessionario devi usare il prezzo di ritiro ARVE disponibile."
+          : "Prezzo non valido. Devi scegliere una delle 3 offerte disponibili.",
       });
     }
 
@@ -101,6 +124,8 @@ router.post("/", async (req, res) => {
       amountEur: offer.amount,
       metadata: {
         offerId: offer.id,
+        buyerType: buyerDealerProfile ? "DEALER" : "PRIVATE",
+        pricingView: dealerArveActive ? "DEALER_ARVE" : "STANDARD",
       },
       occurredAt: offer.createdAt,
     });
@@ -189,7 +214,14 @@ router.post("/:id/accept", async (req, res) => {
 
     const offer = await prisma.offer.findUnique({
       where: { id: offerId },
-      include: { car: true },
+      include: {
+        car: true,
+        buyer: {
+          select: {
+            dealerProfile: { select: { id: true } },
+          },
+        },
+      },
     });
 
     if (!offer) {
@@ -251,6 +283,7 @@ router.post("/:id/accept", async (req, res) => {
       amountEur: updatedOffer.amount,
       metadata: {
         offerId: offer.id,
+        buyerType: offer.buyer?.dealerProfile ? "DEALER" : "PRIVATE",
       },
     });
 

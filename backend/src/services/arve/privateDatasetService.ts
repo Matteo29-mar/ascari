@@ -76,11 +76,14 @@ function resolveEvidence(car: any): {
 } {
   const analysis = car.arvePricingAnalysis;
   const latestSale = car.saleHistories?.[0] ?? null;
+  const latestSaleIsDealer = Boolean(latestSale?.buyer?.dealerProfile);
 
-  const realSalePrice =
-    analysis?.actualSoldPriceEur ??
-    latestSale?.amountEur ??
-    (car.soldAt ? car.salePriceEur : null);
+  const realSalePrice = latestSale
+    ? latestSaleIsDealer
+      ? null
+      : latestSale.amountEur
+    : analysis?.actualSoldPriceEur ??
+      (car.soldAt ? car.salePriceEur : null);
 
   if (Number(realSalePrice) > 0) {
     return {
@@ -92,7 +95,10 @@ function resolveEvidence(car: any): {
   }
 
   const acceptedOffer = car.offers?.find(
-    (offer: any) => offer.status === "ACCEPTED" && Number(offer.amount) > 0
+    (offer: any) =>
+      offer.status === "ACCEPTED" &&
+      Number(offer.amount) > 0 &&
+      !offer.buyer?.dealerProfile
   );
 
   if (acceptedOffer) {
@@ -135,6 +141,11 @@ const comparableInclude = {
     select: {
       amountEur: true,
       soldAt: true,
+      buyer: {
+        select: {
+          dealerProfile: { select: { id: true } },
+        },
+      },
     },
   },
   offers: {
@@ -149,6 +160,11 @@ const comparableInclude = {
       amount: true,
       status: true,
       createdAt: true,
+      buyer: {
+        select: {
+          dealerProfile: { select: { id: true } },
+        },
+      },
     },
   },
 };

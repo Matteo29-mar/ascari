@@ -5,6 +5,7 @@ type Props = {
   sourceType: ArveSourceType;
   matches: number;
   marketReferences?: number;
+  dealerReferences?: number;
 };
 
 function sourceLabel(sourceType: ArveSourceType) {
@@ -32,12 +33,16 @@ export default function ArveBadge({
   sourceType,
   matches,
   marketReferences = 0,
+  dealerReferences = 0,
 }: Props) {
   return (
     <div className="arve-badge-row">
       <span className="arve-badge">{sourceLabel(sourceType)}</span>
       <span className="arve-badge arve-badge--muted">
         {marketReferences} {marketReferences === 1 ? 'riferimento prezzi' : 'riferimenti prezzi'}
+      </span>
+      <span className="arve-badge arve-badge--muted">
+        {dealerReferences} {dealerReferences === 1 ? 'riferimento dealer' : 'riferimenti dealer'}
       </span>
       <span className="arve-badge arve-badge--muted">
         {matches} {matches === 1 ? 'comparabile Ascari' : 'comparabili Ascari'}

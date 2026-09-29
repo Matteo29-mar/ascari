@@ -90,6 +90,20 @@
   color: #b8c5d1;
 }
 
+
+.arve-price-group-label {
+  margin: 18px 0 9px;
+  color: #b8c5d1;
+  font-size: 0.76rem;
+  font-weight: 800;
+  letter-spacing: 0.08em;
+  text-transform: uppercase;
+}
+
+.arve-price-group-label--dealer {
+  color: #ffc47a;
+}
+
 .arve-price-list {
   display: grid;
   gap: 12px;
@@ -116,6 +130,11 @@
 
 .arve-price-card--democratic {
   border-left: 4px solid #3d9fe8;
+}
+
+.arve-price-card--dealer {
+  border-left: 4px solid #f0a44b;
+  background: rgba(240, 164, 75, 0.055);
 }
 
 .arve-price-card__copy {

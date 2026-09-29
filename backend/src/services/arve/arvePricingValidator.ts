@@ -71,6 +71,35 @@ export function normalizeAndValidateArveResult(
     clamp(Number(result.evidenceLevel) || 1, 1, 4)
   );
 
+  const dealerReference =
+    Number(result.dealerReferenceMedian) > 0
+      ? Number(result.dealerReferenceMedian)
+      : quickSalePrice * 0.86;
+  const dealerRaw =
+    Number.isFinite(Number(result.dealerPurchasePrice)) &&
+    Number(result.dealerPurchasePrice) > 0
+      ? Number(result.dealerPurchasePrice)
+      : dealerReference;
+  const dealerHardMin = Math.max(250, originalReference * 0.15);
+  const dealerHardMax = Math.max(dealerHardMin + 50, quickSalePrice);
+  const dealerPurchasePrice = roundToNearest50(
+    clamp(dealerRaw, dealerHardMin, dealerHardMax)
+  );
+
+  let dealerMarketMin = roundToNearest50(
+    Number.isFinite(Number(result.dealerMarketMin))
+      ? Number(result.dealerMarketMin)
+      : dealerPurchasePrice * 0.9
+  );
+  let dealerMarketMax = roundToNearest50(
+    Number.isFinite(Number(result.dealerMarketMax))
+      ? Number(result.dealerMarketMax)
+      : dealerPurchasePrice * 1.08
+  );
+  dealerMarketMin = Math.min(dealerMarketMin, dealerPurchasePrice);
+  dealerMarketMax = Math.max(dealerMarketMax, dealerPurchasePrice);
+  const dealerConfidence = clamp(Number(result.dealerConfidence) || 0, 0, 1);
+
   if (
     !Number.isFinite(quickSalePrice) ||
     !Number.isFinite(reservePrice) ||
@@ -92,6 +121,10 @@ export function normalizeAndValidateArveResult(
     marketMedian,
     confidence,
     evidenceLevel,
+    dealerPurchasePrice,
+    dealerMarketMin,
+    dealerMarketMax,
+    dealerConfidence,
     message: String(result.message || "").trim().slice(0, 900),
   };
 }

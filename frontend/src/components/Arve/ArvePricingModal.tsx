@@ -57,9 +57,9 @@ export default function ArvePricingModal({
           <img src={arveIcon} alt="ARVE" className="arve-modal__icon" />
           <div>
             <span className="arve-kicker">Automotive Real Value Engine</span>
-            <h2 id="arve-title">ARVE ha calcolato 3 prezzi per te</h2>
+            <h2 id="arve-title">ARVE ha calcolato 4 prezzi per te</h2>
             <p>
-              Puoi applicarli alla card oppure mantenere i prezzi che avevi inserito.
+              Tre prezzi sono dedicati ai privati; il quarto è il prezzo di ritiro riservato ai concessionari.
             </p>
           </div>
         </header>
@@ -68,13 +68,15 @@ export default function ArvePricingModal({
           sourceType={analysis.sourceType}
           matches={analysis.privateMatchesCount}
           marketReferences={analysis.marketReferenceMatchesCount}
+          dealerReferences={analysis.dealerReferenceMatchesCount}
         />
 
+        <div className="arve-price-group-label">Prezzi visibili ai privati</div>
         <div className="arve-price-list">
           <ArvePriceCard
             eyebrow="Vendita immediata"
-            title="Prezzo di ritiro immediato"
-            description="Il valore più aggressivo per favorire una vendita rapida."
+            title="Prezzo rapido"
+            description="Il valore più aggressivo per favorire una vendita rapida sul mercato privato."
             price={analysis.quickSalePrice}
             tone="quick"
           />
@@ -88,9 +90,22 @@ export default function ArvePricingModal({
           <ArvePriceCard
             eyebrow="Valore equilibrato"
             title="Prezzo di vendita democratico"
-            description="Il prezzo centrale suggerito in base alle prove disponibili."
+            description="Il prezzo centrale suggerito per la vendita a un privato."
             price={analysis.democraticPrice}
             tone="democratic"
+          />
+        </div>
+
+        <div className="arve-price-group-label arve-price-group-label--dealer">
+          Prezzo visibile ai concessionari
+        </div>
+        <div className="arve-price-list">
+          <ArvePriceCard
+            eyebrow="Ritiro concessionario"
+            title="Prezzo ARVE Dealer"
+            description="Unico prezzo di ritiro calcolato dalla base dealer. Sarà mostrato soltanto ai concessionari se accetti i suggerimenti ARVE."
+            price={analysis.dealerPurchasePrice}
+            tone="dealer"
           />
         </div>
 
@@ -132,7 +147,16 @@ export default function ArvePricingModal({
               Livello prove <strong>{analysis.evidenceLevel}/4</strong>
             </span>
             <span>
-              Qualità base prezzi <strong>{Math.round((analysis.marketReferenceQuality || 0) * 100)}%</strong>
+              Qualità base prezzi privati <strong>{Math.round((analysis.marketReferenceQuality || 0) * 100)}%</strong>
+            </span>
+            <span>
+              Fascia ritiro dealer <strong>{formatEuro(analysis.dealerMarketMin)} – {formatEuro(analysis.dealerMarketMax)}</strong>
+            </span>
+            <span>
+              Affidabilità dealer <strong>{Math.round((analysis.dealerConfidence || 0) * 100)}%</strong>
+            </span>
+            <span>
+              Qualità base dealer <strong>{Math.round((analysis.dealerReferenceQuality || 0) * 100)}%</strong>
             </span>
           </div>
         </div>

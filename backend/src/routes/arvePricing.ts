@@ -66,8 +66,9 @@ function publicAnalysis(analysis: any) {
  */
 router.get("/health", async (_req, res) => {
   try {
-    const [marketReferences, marketObservations] = await Promise.all([
+    const [marketReferences, dealerReferences, marketObservations] = await Promise.all([
       prisma.arveMarketReference.count(),
+      prisma.arveDealerReference.count(),
       prisma.arveMarketObservation.count(),
     ]);
 
@@ -80,8 +81,10 @@ router.get("/health", async (_req, res) => {
       visionEnabled:
         String(process.env.OPENAI_VISION_ENABLED || "true").toLowerCase() !== "false",
       marketReferences,
+      dealerReferences,
       marketObservations,
       marketDatasetReady: marketReferences > 0,
+      dealerDatasetReady: dealerReferences > 0,
     });
   } catch (error: any) {
     return res.status(503).json({
@@ -115,7 +118,7 @@ router.post("/cars/:id/analyze", async (req, res) => {
       where: { carId },
     });
 
-    if (existingAnalysis && !force) {
+    if (existingAnalysis && Number(existingAnalysis.dealerPurchasePrice) > 0 && !force) {
       return res.json({
         ok: true,
         cached: true,
@@ -214,6 +217,13 @@ router.post("/cars/:id/decision", async (req, res) => {
     }
 
     const accepted = parsed.data.acceptSuggestedPrice;
+
+    if (accepted && Number(analysis.dealerPurchasePrice) <= 0) {
+      return res.status(409).json({
+        error: "Analisi ARVE dealer non disponibile. Riesegui l'analisi prima di accettare i suggerimenti.",
+      });
+    }
+
     const appliedPrices = accepted
       ? {
           offerPrice1: analysis.quickSalePrice,

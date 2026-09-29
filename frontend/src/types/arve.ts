@@ -46,6 +46,26 @@ export type ArveMarketReferenceItem = {
   sourceVersion: string;
 };
 
+export type ArveDealerReferenceItem = {
+  id: number;
+  make: string;
+  model: string;
+  trimLevel: string | null;
+  fuelType: string;
+  referenceYear: number;
+  kmMin: number | null;
+  kmMax: number | null;
+  withdrawalMin: number;
+  withdrawalMax: number;
+  withdrawalMid: number;
+  quality: 'VERIFIED' | 'AGGREGATED' | 'MODEL_ESTIMATE' | 'TO_VALIDATE';
+  qualityWeight: number;
+  qualityNote: string | null;
+  similarityScore: number;
+  rankingScore: number;
+  sourceVersion: string;
+};
+
 export type ArvePricingAnalysis = {
   ok?: boolean;
   analysisId: number | null;
@@ -67,6 +87,13 @@ export type ArvePricingAnalysis = {
   marketReferenceMatchesCount: number;
   marketReferenceQuality: number;
   marketReferenceMedian: number | null;
+  dealerPurchasePrice: number;
+  dealerMarketMin: number;
+  dealerMarketMax: number;
+  dealerConfidence: number;
+  dealerReferenceMatchesCount: number;
+  dealerReferenceQuality: number;
+  dealerReferenceMedian: number | null;
   sourceType: ArveSourceType;
   modelUsed: string | null;
   promptVersion: string | null;
@@ -75,6 +102,7 @@ export type ArvePricingAnalysis = {
   totalTokens: number | null;
   comparableItems: ArveComparableItem[];
   marketReferenceItems: ArveMarketReferenceItem[];
+  dealerReferenceItems: ArveDealerReferenceItem[];
   fallbackUsed?: boolean;
 };
 

@@ -383,6 +383,15 @@ model ArvePricingAnalysis {
   marketReferenceMedian       Int?
   marketReferenceItems        Json?
 
+  dealerPurchasePrice         Int?
+  dealerMarketMin             Int?
+  dealerMarketMax             Int?
+  dealerConfidence            Float @default(0)
+  dealerReferenceMatchesCount Int   @default(0)
+  dealerReferenceQuality      Float @default(0)
+  dealerReferenceMedian       Int?
+  dealerReferenceItems        Json?
+
   sourceType      String
   modelUsed       String?
   promptVersion   String?
@@ -453,6 +462,39 @@ model ArveMarketReference {
 
   @@unique([makeNormalized, modelNormalized, fuelNormalized, referenceYear, source], map: "ArveMarketReference_vehicle_year_source_key")
   @@index([makeNormalized, modelNormalized, fuelNormalized], map: "ArveMarketReference_vehicle_idx")
+  @@index([referenceYear])
+  @@index([quality])
+  @@index([sourceVersion])
+}
+
+model ArveDealerReference {
+  id Int @id @default(autoincrement())
+
+  make      String
+  model     String
+  trimLevel String?
+  fuelType  String
+
+  makeNormalized  String
+  modelNormalized String
+  fuelNormalized  String
+
+  referenceYear Int
+  kmMin         Int?
+  kmMax         Int?
+  withdrawalMin Int
+  withdrawalMax Int
+
+  quality     ArveMarketDataQuality
+  qualityNote String?
+
+  source        String   @default("ASCARI_ARVE_DEALER_XLSX")
+  sourceVersion String
+  importedAt    DateTime @default(now())
+  updatedAt     DateTime @updatedAt
+
+  @@unique([makeNormalized, modelNormalized, fuelNormalized, referenceYear, source], map: "ArveDealerReference_vehicle_year_source_key")
+  @@index([makeNormalized, modelNormalized, fuelNormalized], map: "ArveDealerReference_vehicle_idx")
   @@index([referenceYear])
   @@index([quality])
   @@index([sourceVersion])
