@@ -4,9 +4,7 @@ import { getAuth } from "@clerk/express";
 import { prisma } from "../prisma";
 import { ensureUserInDb } from "../lib/authUser";
 import { geocodeAddress } from "../lib/geocode";
-import multer from "multer";
 import path from "path";
-import fs from "fs";
 import crypto from "crypto";
 import {
   DeleteObjectCommand,
@@ -19,38 +17,14 @@ import {
   runSoldCarsVisualCleanup,
 } from "../lib/carSaleLifecycle";
 
-import {
-  buildCarQrUrl,
-  createCarQrToken,
-  ensureCarQrToken,
-} from "../lib/carQr";
 import { checkDealerCarCreationLimit, getDealerPlanState } from "../services/dealerSubscriptionService";
 import { safeRecordArveMarketObservation } from "../services/arve/marketObservationService";
+import { notifyPremiumDealersForCar } from "../services/dealerSavedSearchService";
+import { buildCarQrUrl, ensureCarQrToken } from "../lib/carQr";
 
 const router = express.Router();
 
 const uploadDir = path.join(process.cwd(), "uploads", "perizie");
-fs.mkdirSync(uploadDir, { recursive: true });
-
-const storage = multer.diskStorage({
-  destination: (_req, _file, cb) => cb(null, uploadDir),
-  filename: (req, file, cb) => {
-    const carId = req.params.id;
-    const safe = file.originalname.replace(/[^a-zA-Z0-9.\-_]/g, "_");
-    cb(null, `car_${carId}_${Date.now()}_${safe}`);
-  },
-});
-
-const upload = multer({
-  storage,
-  fileFilter: (_req, file, cb) => {
-    if (file.mimetype !== "application/pdf") {
-      return cb(new Error("Solo PDF consentiti"));
-    }
-    cb(null, true);
-  },
-  limits: { fileSize: 15 * 1024 * 1024 },
-});
 
 const AVAILABLE_CAR_WHERE: Prisma.CarWhereInput = {
   marketStatus: CarMarketStatus.AVAILABLE,
@@ -112,6 +86,12 @@ function buildPaginatedResponse(items: any[], total: number, page: number, pageS
     page,
     pageSize,
     totalPages,
+  };
+}
+
+function publicAudienceWhere(user: any | null): Prisma.CarWhereInput {
+  return {
+    audience: user?.dealerProfile ? { in: ["DEALERS", "BOTH"] } : { in: ["PRIVATE", "BOTH"] },
   };
 }
 
@@ -379,6 +359,8 @@ async function deleteRemovedS3Images(oldUrls: string[], newUrls: string[]) {
 function buildCarCardSelect(userId?: string): Prisma.CarSelect {
   return {
     id: true,
+    audience: true,
+    pricingSource: true,
     make: true,
     model: true,
     title: true,
@@ -438,12 +420,6 @@ function buildCarCardSelect(userId?: string): Prisma.CarSelect {
 
 function buildCarDetailInclude(userId?: string): Prisma.CarInclude {
   return {
-    arvePricingAnalysis: {
-      select: {
-        userDecision: true,
-        dealerPurchasePrice: true,
-      },
-    },
     owner: {
       select: {
         clerkId: true,
@@ -504,26 +480,17 @@ function mapCarCards(cars: any[], hasUser: boolean) {
 function toCarDetail(car: any, viewer: any | null) {
   const {
     likes,
-    arvePricingAnalysis,
     offerPrice1,
     offerPrice2,
     offerPrice3,
     ...rest
   } = car;
   const dealer = dealerSummaryFromCar(car);
-  const isOwner = Boolean(viewer?.id && viewer.id === car.ownerId);
-  const viewerIsDealer = Boolean(viewer?.dealerProfile);
-  const dealerArveActive =
-    !isOwner &&
-    viewerIsDealer &&
-    arvePricingAnalysis?.userDecision === "ACCEPTED" &&
-    Number(arvePricingAnalysis?.dealerPurchasePrice) > 0;
-
-  const availableOfferPrices = dealerArveActive
-    ? [Number(arvePricingAnalysis.dealerPurchasePrice)]
-    : [offerPrice1, offerPrice2, offerPrice3].filter(
-        (value): value is number => Number.isFinite(Number(value)) && Number(value) > 0
-      ).map(Number);
+  // Dealer purchase values belong to the separate trade-in calculator. A car
+  // listing always shows the seller's retail offer prices.
+  const availableOfferPrices = [offerPrice1, offerPrice2, offerPrice3]
+    .filter((value): value is number => Number.isFinite(Number(value)) && Number(value) > 0)
+    .map(Number);
 
   return {
     ...rest,
@@ -531,7 +498,7 @@ function toCarDetail(car: any, viewer: any | null) {
     offerPrice2: availableOfferPrices[1] ?? null,
     offerPrice3: availableOfferPrices[2] ?? null,
     availableOfferPrices,
-    pricingView: dealerArveActive ? "DEALER_ARVE" : "STANDARD",
+    pricingView: "STANDARD",
     photos: stripBase64Photos(car.coverUrl, car.photos),
     coverUrl: isDataImage(car.coverUrl) ? null : car.coverUrl,
     likedByMe: viewer ? (likes?.length ?? 0) > 0 : false,
@@ -559,60 +526,6 @@ function safePublicCarSelect(): Prisma.CarSelect {
 }
 
 /**
- * POST /api/cars/:id/perizia/upload
- */
-router.post("/:id/perizia/upload", upload.single("file"), async (req, res) => {
-  const { userId: clerkUserId } = getAuth(req);
-  const carId = Number(req.params.id);
-
-  if (!clerkUserId) {
-    return res.status(401).json({ error: "Not authenticated" });
-  }
-
-  if (Number.isNaN(carId)) {
-    return res.status(400).json({ error: "Invalid car id" });
-  }
-
-  if (!req.file) {
-    return res.status(400).json({ error: "Missing file" });
-  }
-
-  try {
-    const user = await prisma.user.findUnique({
-      where: { clerkId: clerkUserId },
-    });
-
-    if (!user) return res.status(404).json({ error: "User not found" });
-
-    const car = await prisma.car.findUnique({
-      where: { id: carId },
-    });
-
-    if (!car) return res.status(404).json({ error: "Car not found" });
-
-    if (car.ownerId !== user.id) {
-      return res.status(403).json({ error: "Not allowed" });
-    }
-
-    const docUrl = `/uploads/perizie/${req.file.filename}`;
-
-    const updated = await prisma.car.update({
-      where: { id: carId },
-      data: {
-        isPeriziata: true,
-        periziaDocUrl: docUrl,
-        periziaUploadedAt: new Date(),
-      },
-    });
-
-    return res.json({ success: true, car: updated });
-  } catch (e: any) {
-    console.error("POST /api/cars/:id/perizia/upload error:", e);
-    return res.status(500).json({ error: e?.message || "Upload error" });
-  }
-});
-
-/**
  * GET /api/cars/:id/perizia/download
  */
 router.get("/:id/perizia/download", async (req, res) => {
@@ -631,25 +544,13 @@ router.get("/:id/perizia/download", async (req, res) => {
     const car = await prisma.car.findUnique({
       where: { id: carId },
       include: {
-        inspectionRequests: {
-          orderBy: { createdAt: "desc" },
+        inspectionReports: {
+          orderBy: [{ createdAt: "desc" }, { id: "desc" }], take: 1,
           include: {
-            report: {
-              include: {
-                ratings: { orderBy: { id: "asc" } },
-              },
-            },
-            inspector: {
-              include: {
-                user: {
-                  select: {
-                    id: true,
-                    name: true,
-                    email: true,
-                  },
-                },
-              },
-            },
+            externalPdf: { select: { content: true } },
+            ratings: { orderBy: { id: "asc" } },
+            inspectionRequest: true,
+            inspectorUser: { select: { id: true, name: true, email: true } },
           },
         },
       },
@@ -659,20 +560,16 @@ router.get("/:id/perizia/download", async (req, res) => {
       return res.status(404).json({ error: "Car not found" });
     }
 
-    const latestInspectionWithReport = car.inspectionRequests.find((r) => r.report);
-
-    if (!latestInspectionWithReport?.report) {
-      return res.status(404).json({ error: "Perizia not available" });
+    const report = car.inspectionReports[0];
+    if (!report) {
+      // File locali caricati prima dell'introduzione dei report del periziatore.
+      const legacy = car.periziaDocUrl?.match(/^\/uploads\/perizie\/(car_\d+_[\w.-]+)$/);
+      if (car.isPeriziata && legacy && legacy[1].startsWith(`car_${car.id}_`)) {
+        return res.download(path.join(uploadDir, legacy[1]), `perizia-${car.id}.pdf`);
+      }
+      return res.status(404).json({ error: "Report non disponibile." });
     }
-
-    const report = latestInspectionWithReport.report;
-
-    const pdfBuffer = await buildPdfBuffer({
-      ...report,
-      car,
-      inspectionRequest: latestInspectionWithReport,
-      inspectorUser: latestInspectionWithReport.inspector?.user ?? null,
-    });
+    const pdfBuffer = await buildPdfBuffer({ ...report, car });
 
     const safeMake = car.make?.replace(/\s+/g, "-") || "auto";
     const safeModel = car.model?.replace(/\s+/g, "-") || "veicolo";
@@ -708,13 +605,45 @@ router.post("/", async (req, res) => {
 
     const dealerLimit = await checkDealerCarCreationLimit(user.id);
     if (dealerLimit.isDealer && !dealerLimit.allowed) {
+      if (!dealerLimit.subscriptionRequired && dealerLimit.limit != null) {
+        return res.status(409).json({
+          code: "DEALER_CAR_LIMIT_REACHED",
+          error: `Hai raggiunto il limite di ${dealerLimit.limit} auto attive previsto dal piano STARTER.`,
+          plan: dealerLimit.plan,
+          limit: dealerLimit.limit,
+          used: dealerLimit.used,
+          subscriptionRequired: false,
+          upgradeRequired: true,
+        });
+      }
       return res.status(402).json({
         code: "DEALER_SUBSCRIPTION_REQUIRED",
-        error: "Per pubblicare auto come concessionaria devi attivare STARTER o ADVANCED.",
+        error: "Per pubblicare auto come concessionaria devi attivare un piano.",
         plan: dealerLimit.plan,
         subscriptionRequired: true,
         upgradeRequired: true,
       });
+    }
+
+    if (!dealerLimit.isDealer) {
+      const privateActiveCars = await prisma.car.count({
+        where: {
+          ownerId: user.id,
+          marketStatus: "AVAILABLE",
+          paymentStatus: { not: "SOLD" },
+          soldAt: null,
+          visuallyRemovedAt: null,
+        },
+      });
+
+      if (privateActiveCars >= 10) {
+        return res.status(409).json({
+          code: "PRIVATE_CAR_LIMIT_REACHED",
+          error: "Hai troppe auto vendine alcune per inserirne di nuove, oppure elimina quelle che non riesci a vendere!",
+          limit: 10,
+          used: privateActiveCars,
+        });
+      }
     }
 
     const {
@@ -741,6 +670,8 @@ router.post("/", async (req, res) => {
       priceEur,
       engine,
       trimLevel,
+      audience,
+      pricingSource,
     } = req.body;
 
     const missingFields = validateCarRequiredFields(req.body);
@@ -777,8 +708,6 @@ router.post("/", async (req, res) => {
       });
     }
 
-    const qrToken = createCarQrToken();
-
     const car = await prisma.car.create({
       data: {
         make: String(make).trim(),
@@ -789,6 +718,10 @@ router.post("/", async (req, res) => {
         offerPrice1: Number(offerPrice1),
         offerPrice2: Number(offerPrice2),
         offerPrice3: Number(offerPrice3),
+        audience: dealerLimit.isDealer && ["PRIVATE", "DEALERS", "BOTH"].includes(String(audience))
+          ? String(audience) as any
+          : "BOTH",
+        pricingSource: pricingSource === "ARVE" ? "ARVE" : "OWNER",
 
         fuelType: String(fuelType).trim(),
         horsepower: horsepower === "" || horsepower === undefined ? null : Number(horsepower),
@@ -816,8 +749,7 @@ router.post("/", async (req, res) => {
 
         marketStatus: "AVAILABLE",
 
-        qrToken,
-        qrCodeCreatedAt: new Date(),
+        // QR creation disabled temporarily. Keep the schema and endpoints for reactivation.
       },
       select: buildCarCardSelect(user.id),
     });
@@ -831,9 +763,16 @@ router.post("/", async (req, res) => {
       },
     });
 
+    // Solo le auto private possono generare match per le ricerche Premium dei dealer.
+    // Un problema di notifica/email non deve mai invalidare una pubblicazione gia salvata.
+    try {
+      await notifyPremiumDealersForCar(car.id);
+    } catch (notificationError) {
+      console.error(`[DEALER SAVED SEARCH] Notifica fallita per car=${car.id}`, notificationError);
+    }
+
     return res.json({
       ...toCarCard(car, true),
-      qrUrl: buildCarQrUrl(qrToken),
       arve: {
         status: "PENDING",
         analyzeUrl: `/api/arve/cars/${car.id}/analyze`,
@@ -866,6 +805,7 @@ router.get("/search", async (req, res) => {
     const where = {
       AND: [
         AVAILABLE_CAR_WHERE,
+        publicAudienceWhere(user),
         {
           OR: [
             { make: { contains: query, mode: "insensitive" as const } },
@@ -914,6 +854,9 @@ router.get("/filter", async (req, res) => {
   const horsepowerMin = parseOptionalNumber(req.query.horsepowerMin);
   const horsepowerMax = parseOptionalNumber(req.query.horsepowerMax);
 
+  const priceMin = parseOptionalNumber(req.query.priceMin);
+  const priceMax = parseOptionalNumber(req.query.priceMax);
+
   const page = parsePage(req);
   const pageSize = parsePageSize(req);
   const skip = (page - 1) * pageSize;
@@ -921,7 +864,7 @@ router.get("/filter", async (req, res) => {
   try {
     const user = await getDbUserFromClerk(req);
 
-    const andFilters: any[] = [AVAILABLE_CAR_WHERE];
+    const andFilters: any[] = [AVAILABLE_CAR_WHERE, publicAudienceWhere(user)];
 
     if (brands.length) {
       andFilters.push({
@@ -979,6 +922,28 @@ router.get("/filter", async (req, res) => {
           ...(horsepowerMin !== null ? { gte: Math.floor(horsepowerMin) } : {}),
           ...(horsepowerMax !== null ? { lte: Math.floor(horsepowerMax) } : {}),
         },
+      });
+    }
+
+    if (priceMin !== null) {
+      andFilters.push({
+        OR: [
+          { priceEur: { gte: Math.floor(priceMin) } },
+          { offerPrice1: { gte: Math.floor(priceMin) } },
+          { offerPrice2: { gte: Math.floor(priceMin) } },
+          { offerPrice3: { gte: Math.floor(priceMin) } },
+        ],
+      });
+    }
+
+    if (priceMax !== null) {
+      andFilters.push({
+        OR: [
+          { priceEur: { lte: Math.floor(priceMax) } },
+          { offerPrice1: { lte: Math.floor(priceMax) } },
+          { offerPrice2: { lte: Math.floor(priceMax) } },
+          { offerPrice3: { lte: Math.floor(priceMax) } },
+        ],
       });
     }
 
@@ -1087,6 +1052,7 @@ router.get("/nearby", async (req, res) => {
           in: ids,
         },
         ...AVAILABLE_CAR_WHERE,
+        ...publicAudienceWhere(user),
       },
       select: buildCarCardSelect(user?.id),
     });
@@ -1146,6 +1112,7 @@ router.get("/:id/alternatives", async (req, res) => {
   }
 
   try {
+    const viewer = await getDbUserFromClerk(req);
     const car = await prisma.car.findUnique({
       where: { id },
       select: {
@@ -1168,6 +1135,7 @@ router.get("/:id/alternatives", async (req, res) => {
       const rows = await prisma.car.findMany({
         where: {
           ...AVAILABLE_CAR_WHERE,
+          ...publicAudienceWhere(viewer),
           id: { notIn: Array.from(selectedIds) },
           ...whereExtra,
         },
@@ -1231,6 +1199,7 @@ router.get("/", async (req, res) => {
       soldAt: null,
       visuallyRemovedAt: null,
       dealerPlanSuspended: false,
+      ...publicAudienceWhere(user),
     };
 
     const [total, cars] = await Promise.all([
@@ -1266,6 +1235,7 @@ router.get("/my-garage", async (req, res) => {
   try {
     const user = await prisma.user.findUnique({
       where: { clerkId: clerkUserId },
+      include: { dealerProfile: { select: { id: true } } },
     });
 
     if (!user) {
@@ -1366,6 +1336,7 @@ router.get("/:id/availability", async (req, res) => {
             marketStatus: "AVAILABLE",
             visuallyRemovedAt: null,
             dealerPlanSuspended: false,
+            ...publicAudienceWhere(await getDbUserFromClerk(req)),
             id: {
               notIn: Array.from(selectedIds),
             },
@@ -1448,6 +1419,7 @@ router.get("/:id/qr", async (req, res) => {
   try {
     const user = await prisma.user.findUnique({
       where: { clerkId: clerkUserId },
+      include: { dealerProfile: { select: { id: true } } },
     });
 
     if (!user) {
@@ -1670,6 +1642,11 @@ router.get("/:id", async (req, res) => {
       return res.status(404).json({ error: "Car not found" });
     }
 
+    const audienceMatch = await prisma.car.count({ where: { id, ...publicAudienceWhere(user) } });
+    if (!audienceMatch && car.ownerId !== user?.id) {
+      return res.status(404).json({ error: "Car not found" });
+    }
+
     return res.json(toCarDetail(car, user));
   } catch (err) {
     console.error("GET /api/cars/:id error:", err);
@@ -1691,6 +1668,7 @@ router.post("/:carId/like", async (req, res) => {
   try {
     const user = await prisma.user.findUnique({
       where: { clerkId: clerkUserId },
+      include: { dealerProfile: { select: { id: true } } },
     });
 
     if (!user) {
@@ -1711,6 +1689,10 @@ router.post("/:carId/like", async (req, res) => {
       return res.status(400).json({
         error: "Questa auto non è più disponibile.",
       });
+    }
+
+    if (!(await prisma.car.count({ where: { id: carId, ...publicAudienceWhere(user) } }))) {
+      return res.status(404).json({ error: "Car not found" });
     }
 
     await prisma.like.upsert({
@@ -1879,6 +1861,14 @@ router.put("/:id", async (req, res) => {
     });
 
     await deleteRemovedS3Images(oldUrls, newPhotos);
+
+    // Se un privato modifica prezzo/km/modello/posizione, rivalutiamo le ricerche dealer.
+    // Un errore Resend/matching non deve far risultare fallito l'aggiornamento auto.
+    try {
+      await notifyPremiumDealersForCar(updated.id);
+    } catch (notificationError) {
+      console.error(`[DEALER SAVED SEARCH] Notifica fallita per car=${updated.id}`, notificationError);
+    }
 
     return res.json(toCarCard(updated, true));
   } catch (err: any) {

@@ -1,5 +1,5 @@
 // frontend/src/pages/Chat.tsx
-import React, { useEffect, useMemo, useRef, useState } from "react";
+import React, { useEffect, useLayoutEffect, useMemo, useRef, useState } from "react";
 import { useNavigate, useParams } from "react-router-dom";
 import {
   http,
@@ -9,6 +9,7 @@ import {
 } from "../api";
 import { useAuth } from "@clerk/clerk-react";
 import AscariPopup from "../components/AscariPopup";
+import AddressAutocomplete from "../components/AddressAutocomplete";
 import StripeCheckoutPopup from "../components/StripeCheckoutPopup";
 
 type Message = {
@@ -50,11 +51,14 @@ type ChatCar = {
 
   isPeriziata?: boolean | null;
   inspectionFeeEur?: number | null;
+  transportRequested?: boolean | null;
+  transportFeeEur?: number | null;
 };
 
 const ASCARI_FEE_PERCENT = 10;
 const INSPECTION_FEE_EUR = 120;
-const CHAT_POLL_MS = 3000;
+const DEFAULT_TRANSPORT_FEE_EUR = 150;
+const CHAT_POLL_MS = 5000; // meno richieste senza compromettere l'aggiornamento della chat
 
 function formatEuro(value?: number | null) {
   const n = Number(value ?? 0);
@@ -150,6 +154,10 @@ function renderMessageContent(content: string) {
   });
 }
 
+function isTransporterRoute() {
+  return window.location.pathname.startsWith("/transporter/");
+}
+
 function isInspectorRoute() {
   return window.location.pathname.startsWith("/inspector/chat");
 }
@@ -179,7 +187,13 @@ export default function ChatPage() {
   const [input, setInput] = useState("");
   const [sending, setSending] = useState(false);
 
-  const bottomRef = useRef<HTMLDivElement>(null);
+  // Lo scroll appartiene solo alla lista dei messaggi, mai alla pagina intera.
+  const messagesContainerRef = useRef<HTMLDivElement>(null);
+  const pendingScrollRef = useRef(false);
+  const forceScrollAfterSendRef = useRef(false);
+  const loadedChatIdRef = useRef<number | null>(null);
+  const lastMessageIdRef = useRef<number | null>(null);
+  const requestSequenceRef = useRef(0);
   const textareaRef = useRef<HTMLTextAreaElement>(null);
   const isEditingPaymentRef = useRef(false);
 
@@ -193,6 +207,16 @@ export default function ChatPage() {
   const [showPaymentConfig, setShowPaymentConfig] = useState(false);
   const [paymentPriceInput, setPaymentPriceInput] = useState("");
   const [savingPayment, setSavingPayment] = useState(false);
+  const [transportRequested, setTransportRequested] = useState(false);
+  const [transportFeeConfig, setTransportFeeConfig] = useState(DEFAULT_TRANSPORT_FEE_EUR);
+  const [transportBookingOpen, setTransportBookingOpen] = useState(false);
+  const [transportPickup, setTransportPickup] = useState("");
+  const [transportDelivery, setTransportDelivery] = useState("");
+  const [transportPickupPoint, setTransportPickupPoint] = useState<{ lat: number; lng: number } | null>(null);
+  const [transportDeliveryPoint, setTransportDeliveryPoint] = useState<{ lat: number; lng: number } | null>(null);
+  const [transportResult, setTransportResult] = useState<{ title: string; message: string; variant: "success" | "error" | "warning" | "info" } | null>(null);
+  const [transportDate, setTransportDate] = useState("");
+  const [transportBookingBusy, setTransportBookingBusy] = useState(false);
   const [sellerStripeStatus, setSellerStripeStatus] =
     useState<StripeAccountStatus | null>(null);
 
@@ -226,14 +250,23 @@ const paymentActionsDisabled = carSold || carRemovedAfterSale;
     const ascariFee = Math.round((salePrice * ASCARI_FEE_PERCENT) / 100);
     const inspectionFee = INSPECTION_FEE_EUR;
     const sellerNet = Math.max(salePrice - ascariFee - inspectionFee, 0);
+    const transportFee = transportRequested ? transportFeeConfig : 0;
 
     return {
       salePrice,
       ascariFee,
       inspectionFee,
+      transportFee,
+      totalPayable: salePrice + transportFee,
       sellerNet,
     };
-  }, [paymentPriceInput, currentCar?.isPeriziata]);
+  }, [paymentPriceInput, currentCar?.isPeriziata, transportRequested, transportFeeConfig]);
+
+  useEffect(() => {
+    http.get("/transporter/config")
+      .then(({ data }) => { if (Number(data?.transportFeeEur) > 0) setTransportFeeConfig(Number(data.transportFeeEur)); })
+      .catch(() => undefined);
+  }, []);
 
   async function authHeaders() {
     const token = await getToken();
@@ -243,6 +276,7 @@ const paymentActionsDisabled = carSold || carRemovedAfterSale;
 
   function goBack() {
     if (isInspectorRoute()) navigate("/inspector/chat");
+    else if (isTransporterRoute()) navigate("/transporter/chat");
     else navigate("/chat");
   }
 
@@ -259,21 +293,46 @@ const paymentActionsDisabled = carSold || carRemovedAfterSale;
     el.style.height = `${Math.min(el.scrollHeight, 180)}px`;
   }
 
-  function scrollToBottom() {
-    setTimeout(() => {
-      bottomRef.current?.scrollIntoView({ behavior: "smooth" });
-    }, 50);
-  }
-
-  async function loadChat() {
+  async function loadChat({ forceScroll = false }: { forceScroll?: boolean } = {}) {
     if (!chatId) return;
+    const requestSequence = ++requestSequenceRef.current;
 
     try {
       const headers = await authHeaders();
       const { data } = await http.get(`/chat/${chatId}`, { headers });
+      // Una risposta precedente non deve sovrascrivere dati più recenti o di un'altra chat.
+      if (requestSequence !== requestSequenceRef.current) return;
 
-      setChatInfo(data);
-      setMessages(data.messages || []);
+      const nextMessages: Message[] = Array.isArray(data.messages) ? data.messages : [];
+      const nextLastId = nextMessages.length ? nextMessages[nextMessages.length - 1].id : null;
+      const firstLoad = loadedChatIdRef.current !== chatId;
+      const hasNewMessage = !firstLoad && nextLastId !== lastMessageIdRef.current;
+      const container = messagesContainerRef.current;
+      const isNearBottom = !container ||
+        container.scrollHeight - container.scrollTop - container.clientHeight < 100;
+
+      // Auto-scroll solo all'apertura, dopo l'invio oppure quando si sta già
+      // leggendo il fondo della conversazione e arriva un nuovo messaggio.
+      if (firstLoad || forceScroll || forceScrollAfterSendRef.current || (hasNewMessage && isNearBottom)) {
+        pendingScrollRef.current = true;
+      }
+      forceScrollAfterSendRef.current = false;
+      loadedChatIdRef.current = chatId;
+      lastMessageIdRef.current = nextLastId;
+
+      // Evita render React inutili ad ogni polling in assenza di cambiamenti.
+      const { messages: _unusedMessages, ...nextInfo } = data;
+      setChatInfo((prev: any) =>
+        prev && JSON.stringify(prev) === JSON.stringify(nextInfo) ? prev : nextInfo
+      );
+      setMessages((prev) =>
+        prev.length === nextMessages.length && prev.every((msg, i) =>
+          msg.id === nextMessages[i].id &&
+          msg.senderId === nextMessages[i].senderId &&
+          msg.content === nextMessages[i].content &&
+          msg.createdAt === nextMessages[i].createdAt
+        ) ? prev : nextMessages
+      );
 
       if (!isEditingPaymentRef.current) {
         if (data?.car?.salePriceEur) {
@@ -281,10 +340,11 @@ const paymentActionsDisabled = carSold || carRemovedAfterSale;
         } else {
           setPaymentPriceInput("");
         }
+        setTransportRequested(!!data?.car?.transportRequested);
+        if (Number(data?.car?.transportFeeEur) > 0) setTransportFeeConfig(Number(data.car.transportFeeEur));
       }
 
-      scrollToBottom();
-      refreshUnreadBadge();
+      if (firstLoad || hasNewMessage) refreshUnreadBadge();
 
       const meId = data?.meId as string | undefined;
       const kind = data?.kind as string | undefined;
@@ -308,6 +368,7 @@ const paymentActionsDisabled = carSold || carRemovedAfterSale;
         }
       }
     } catch (e: any) {
+      if (requestSequence !== requestSequenceRef.current) return;
       const status = e?.response?.status;
       const msg =
         e?.response?.data?.error ?? e?.message ?? "Errore caricamento chat";
@@ -329,6 +390,7 @@ const paymentActionsDisabled = carSold || carRemovedAfterSale;
       const headers = await authHeaders();
 
       await http.post(`/chat/${chatId}/message`, { content: input }, { headers });
+      forceScrollAfterSendRef.current = true;
 
       setInput("");
 
@@ -338,7 +400,7 @@ const paymentActionsDisabled = carSold || carRemovedAfterSale;
         }
       }, 0);
 
-      await loadChat();
+      await loadChat({ forceScroll: true });
       refreshUnreadBadge();
     } catch (e: any) {
       alert(e?.response?.data?.error ?? e?.message ?? "Errore invio messaggio");
@@ -397,6 +459,7 @@ const paymentActionsDisabled = carSold || carRemovedAfterSale;
         currentCar.id,
         {
           salePriceEur: paymentPreview.salePrice,
+          transportRequested,
         },
         token
       );
@@ -413,6 +476,41 @@ const paymentActionsDisabled = carSold || carRemovedAfterSale;
     } finally {
       setSavingPayment(false);
     }
+  }
+
+  async function bookTransport() {
+    if (!currentCar?.id || !transportPickup.trim() || !transportDelivery.trim() || !transportDate ||
+        !transportPickupPoint || !transportDeliveryPoint) {
+      setTransportResult({ title: "Indirizzi da verificare", message: "Seleziona entrambi gli indirizzi dai suggerimenti Mapbox e indica una data.", variant: "warning" });
+      return;
+    }
+    if (new Date(`${transportDate}T23:59:59`) < new Date()) {
+      setTransportResult({ title: "Data non valida", message: "Seleziona una data di trasporto futura.", variant: "warning" });
+      return;
+    }
+    try {
+      setTransportBookingBusy(true);
+      const headers = await authHeaders();
+      const { data } = await http.post(`/transporter/sales/${currentCar.id}/book`, {
+        pickupAddress: transportPickup.trim(),
+        pickupLat: transportPickupPoint.lat, pickupLng: transportPickupPoint.lng,
+        deliveryAddress: transportDelivery.trim(),
+        deliveryLat: transportDeliveryPoint.lat, deliveryLng: transportDeliveryPoint.lng,
+        scheduledAt: new Date(`${transportDate}T12:00:00`).toISOString(),
+      }, { headers });
+      setTransportBookingOpen(false);
+      const matched = Number(data?.matchedTransporters ?? 0);
+      setTransportResult({
+        title: "Richiesta trasporto creata!",
+        message: matched > 0
+          ? `Richiesta registrata. Trasportatori compatibili: ${matched}. Riceverai aggiornamenti quando un trasportatore accetterà.`
+          : "Richiesta registrata, ma al momento non ci sono trasportatori compatibili con questa tratta e data.",
+        variant: matched > 0 ? "success" : "info",
+      });
+    } catch (e: any) {
+      setTransportBookingOpen(false);
+      setTransportResult({ title: "Prenotazione non riuscita", message: e?.response?.data?.error || e?.message || "Errore prenotazione trasporto", variant: "error" });
+    } finally { setTransportBookingBusy(false); }
   }
 
   async function startCheckout() {
@@ -495,11 +593,37 @@ const paymentActionsDisabled = carSold || carRemovedAfterSale;
   useEffect(() => {
     if (!chatId) return;
 
-    loadChat();
-    const interval = setInterval(loadChat, CHAT_POLL_MS);
-    return () => clearInterval(interval);
+    let cancelled = false;
+    let timer: ReturnType<typeof setTimeout> | undefined;
+    loadedChatIdRef.current = null;
+    lastMessageIdRef.current = null;
+    pendingScrollRef.current = false;
+    forceScrollAfterSendRef.current = false;
+
+    // Polling seriale: non accumula richieste se la rete è lenta e si sospende
+    // quando la scheda non è visibile, risparmiando chiamate HTTP inutili.
+    async function poll() {
+      if (cancelled) return;
+      if (document.visibilityState !== "hidden") await loadChat();
+      if (!cancelled) timer = setTimeout(poll, CHAT_POLL_MS);
+    }
+    void poll();
+
+    return () => {
+      cancelled = true;
+      if (timer) clearTimeout(timer);
+      requestSequenceRef.current += 1;
+    };
     // eslint-disable-next-line react-hooks/exhaustive-deps
   }, [chatId]);
+
+  useLayoutEffect(() => {
+    if (!pendingScrollRef.current) return;
+    const container = messagesContainerRef.current;
+    if (!container) return;
+    container.scrollTop = container.scrollHeight;
+    pendingScrollRef.current = false;
+  }, [messages, chatInfo]);
 
   useEffect(() => {
     resizeTextarea();
@@ -711,6 +835,10 @@ const paymentActionsDisabled = carSold || carRemovedAfterSale;
                     value={formatEuro(currentCar.inspectionFeeEur ?? 0)}
                   />
                   <MiniValue
+                    label="Trasporto"
+                    value={formatEuro(currentCar.transportRequested ? (currentCar.transportFeeEur ?? DEFAULT_TRANSPORT_FEE_EUR) : 0)}
+                  />
+                  <MiniValue
                     label="Netto venditore"
                     value={formatEuro(currentCar.sellerNetEur)}
                   />
@@ -734,7 +862,20 @@ const paymentActionsDisabled = carSold || carRemovedAfterSale;
         </div>
       )}
 
+      {false && isOfferChat && isSeller && carSoldPendingRemoval && currentCar?.transportRequested && (
+        <div className="card" style={{ marginTop: 16 }}>
+          <div className="card-body" style={{ display: "flex", justifyContent: "space-between", gap: 16, alignItems: "center", flexWrap: "wrap" }}>
+            <div><b>🚚 Trasporto acquistato</b><div className="muted">Il costo del trasporto è già incluso nel pagamento. Imposta ritiro, consegna e data.</div></div>
+            <button className="btn" onClick={() => setTransportBookingOpen(true)}>Prenota trasporto</button>
+          </div>
+        </div>
+      )}
+
       <div
+        ref={messagesContainerRef}
+        className="ascari-chat-messages"
+        role="log"
+        aria-label="Messaggi della conversazione"
         style={{
           background: "#111",
           padding: 20,
@@ -774,7 +915,6 @@ const paymentActionsDisabled = carSold || carRemovedAfterSale;
             </div>
           );
         })}
-        <div ref={bottomRef} />
       </div>
 
       <div
@@ -912,6 +1052,11 @@ const paymentActionsDisabled = carSold || carRemovedAfterSale;
               />
             </div>
 
+            {false && <div style={{ border: "1px solid rgba(255,255,255,0.10)", borderRadius: 16, padding: 14, display: "flex", justifyContent: "space-between", gap: 16, alignItems: "center" }}>
+              <div><b>Trasporto veicolo</b><div className="muted">Aggiunge {formatEuro(transportFeeConfig)} al totale pagato dal compratore senza ridurre il netto venditore.</div></div>
+              <label style={{ display: "flex", alignItems: "center", gap: 8 }}><input type="checkbox" checked={transportRequested} onChange={e=>setTransportRequested(e.target.checked)} /> <span>{transportRequested ? "ON" : "OFF"}</span></label>
+            </div>}
+
             <div
               style={{
                 display: "grid",
@@ -934,11 +1079,15 @@ const paymentActionsDisabled = carSold || carRemovedAfterSale;
               />
               <PaymentValueCard
                 label="Commissione periziatore"
-                value={
-                  paymentPreview.salePrice > 0
-                    ? formatEuro(paymentPreview.inspectionFee)
-                    : "—"
-                }
+                value={paymentPreview.salePrice > 0 ? formatEuro(paymentPreview.inspectionFee) : "—"}
+              />
+              <PaymentValueCard
+                label="Trasporto"
+                value={paymentPreview.salePrice > 0 ? formatEuro(paymentPreview.transportFee) : "—"}
+              />
+              <PaymentValueCard
+                label="Totale compratore"
+                value={paymentPreview.salePrice > 0 ? formatEuro(paymentPreview.totalPayable) : "—"}
               />
 
             </div>
@@ -958,6 +1107,52 @@ const paymentActionsDisabled = carSold || carRemovedAfterSale;
             </div>
           </div>
         </AscariPopup>
+      )}
+      {transportBookingOpen && currentCar && (
+        <AscariPopup
+          title="Prenota trasporto"
+          message="Seleziona gli indirizzi suggeriti e la data. ASCARI cerca i trasportatori disponibili che coprono entrambi i punti."
+          variant="info" confirmText="Cerca trasportatore" cancelText="Annulla"
+          loading={transportBookingBusy} onClose={() => setTransportBookingOpen(false)}
+          onCancel={() => setTransportBookingOpen(false)} onConfirm={bookTransport} maxWidth={720}
+        >
+          <div style={{ display: "grid", gap: 14 }}>
+            <label style={{ display: "grid", gap: 6 }}>
+              Via di ritiro
+              <AddressAutocomplete
+                value={transportPickup}
+                onChange={(value) => { setTransportPickup(value); setTransportPickupPoint(null); }}
+                onSelect={(point) => {
+                  setTransportPickup(point.locationText);
+                  setTransportPickupPoint(point.latitude != null && point.longitude != null ? { lat: point.latitude, lng: point.longitude } : null);
+                }}
+                placeholder="Cerca via, numero civico e città"
+                disabled={transportBookingBusy}
+              />
+            </label>
+            <label style={{ display: "grid", gap: 6 }}>
+              Via di consegna
+              <AddressAutocomplete
+                value={transportDelivery}
+                onChange={(value) => { setTransportDelivery(value); setTransportDeliveryPoint(null); }}
+                onSelect={(point) => {
+                  setTransportDelivery(point.locationText);
+                  setTransportDeliveryPoint(point.latitude != null && point.longitude != null ? { lat: point.latitude, lng: point.longitude } : null);
+                }}
+                placeholder="Cerca via, numero civico e città"
+                disabled={transportBookingBusy}
+              />
+            </label>
+            <label style={{ display: "grid", gap: 6 }}>
+              Data trasporto
+              <input className="input" type="date" value={transportDate} min={new Date().toLocaleDateString("sv-SE")}
+                onChange={(e) => setTransportDate(e.target.value)} disabled={transportBookingBusy} />
+            </label>
+          </div>
+        </AscariPopup>
+      )}
+      {transportResult && (
+        <AscariPopup {...transportResult} confirmText="Chiudi" onClose={() => setTransportResult(null)} />
       )}
     </div>
   );

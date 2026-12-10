@@ -12,6 +12,7 @@ import carsRouter from "./routes/cars";
 import offerRoutes from "./routes/offerts";
 import chatRoutes from "./routes/chat";
 import inspectorRoutes from "./routes/inspector";
+import transporterRoutes from "./routes/transporter";
 import dealerRoutes from "./routes/dealers";
 import inspectionsRoutes from "./routes/inspections";
 import inspectionReportsRouter from "./routes/inspectionReports";
@@ -21,10 +22,13 @@ import soldCarsRoutes from "./routes/soldCars";
 import qrRoutes from "./routes/qr";
 import arvePricingRoutes from "./routes/arvePricing";
 import dealerSubscriptionRoutes from "./routes/dealerSubscriptions";
+import dealerSavedSearchRoutes from "./routes/dealerSavedSearches";
+import accountRoutes from "./routes/account";
 import { dealerSubscriptionWebhook } from "./routes/dealerSubscriptionWebhook";
 import { registerDealerDevice } from "./services/dealerSubscriptionService";
 
 import { startSoldCarsCleanupJob } from "./jobs/soldCarsCleanup";
+import { startInspectionDebtLifecycleJob } from "./jobs/inspectionDebtLifecycle";
 
 const app = express();
 const prisma = new PrismaClient();
@@ -54,6 +58,26 @@ app.use(
 
 // Clerk
 app.use(clerkMiddleware());
+
+// Account in ritardo: consenti lo storico e i soli endpoint di saldo/verifica.
+app.use(async (req, res, next) => {
+  try {
+    if (!req.path.startsWith("/api/")) return next();
+    const { userId: clerkId } = getAuth(req);
+    if (!clerkId) return next();
+    const user = await prisma.user.findUnique({ where: { clerkId }, select: { accountStatus: true } });
+    if (!user || user.accountStatus === "ACTIVE") return next();
+    const canSettle = req.path === "/api/history"
+      || req.path === "/api/account/role"
+      || req.path.startsWith("/api/stripe/inspection-requests/")
+      || req.path.startsWith("/api/stripe/inspection-payments/");
+    if (canSettle) return next();
+    return res.status(423).json({ code: "ACCOUNT_PAYMENT_REQUIRED", accountStatus: user.accountStatus, error: "Completa il pagamento della perizia dalla sezione Storico > Incomplete per riattivare l’account." });
+  } catch (error) {
+    console.error("Controllo stato account fallito:", error);
+    return res.status(500).json({ error: "Impossibile verificare lo stato dell’account." });
+  }
+});
 
 // Limite dispositivi concessionaria.
 // Le route di onboarding/profilo/abbonamento restano accessibili anche prima
@@ -115,7 +139,8 @@ app.use((req, res, next) => {
     req.path.startsWith("/api/sold-cars") ||
     req.path.startsWith("/api/history") ||
     req.path.startsWith("/api/arve") ||
-    req.path.startsWith("/api/dealer-subscriptions")
+    req.path.startsWith("/api/dealer-subscriptions") ||
+    req.path.startsWith("/api/dealer-saved-searches")
   ) {
     res.set("Cache-Control", "no-store");
   }
@@ -143,6 +168,7 @@ app.use("/api/cars", carsRouter);
 app.use("/api/offers", offerRoutes);
 app.use("/api/chat", chatRoutes);
 app.use("/api/inspector", inspectorRoutes);
+app.use("/api/transporter", transporterRoutes);
 app.use("/api/dealers", dealerRoutes);
 app.use("/api/inspections", inspectionsRoutes);
 app.use("/api/inspection-reports", inspectionReportsRouter);
@@ -150,6 +176,8 @@ app.use("/api/stripe", stripeRoutes);
 app.use("/api/history", historyRouter);
 app.use("/api/arve", arvePricingRoutes);
 app.use("/api/dealer-subscriptions", dealerSubscriptionRoutes);
+app.use("/api/dealer-saved-searches", dealerSavedSearchRoutes);
+app.use("/api/account", accountRoutes);
 
 // Route dedicata al ciclo auto vendute
 app.use("/api/sold-cars", soldCarsRoutes);
@@ -162,6 +190,8 @@ startSoldCarsCleanupJob({
   intervalMinutes: 60,
   runImmediately: true,
 });
+
+startInspectionDebtLifecycleJob(prisma, 60);
 
 // --------------------
 // Legacy endpoints

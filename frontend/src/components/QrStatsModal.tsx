@@ -53,9 +53,11 @@ function StatBox({ label, value }: { label: string; value: string | number }) {
 export default function QrStatsModal({
   stats,
   onClose,
+  hideDealerQrMetrics = false,
 }: {
   stats: QrStats;
   onClose: () => void;
+  hideDealerQrMetrics?: boolean;
 }) {
   return (
     <AscariPopup
@@ -75,15 +77,15 @@ export default function QrStatsModal({
           marginTop: 14,
         }}
       >
-        <StatBox label="QR scansioni" value={stats.totalScans} />
+        {!hideDealerQrMetrics && <StatBox label="QR scansioni" value={stats.totalScans} />}
         <StatBox label="Visitatori unici" value={stats.uniqueVisitors} />
-        <StatBox label="Scansioni oggi" value={stats.scansToday} />
+        {!hideDealerQrMetrics && <StatBox label="Scansioni oggi" value={stats.scansToday} />}
         <StatBox label="Ultimi 7 giorni" value={stats.scansLast7Days} />
         <StatBox label="Ultimi 30 giorni" value={stats.scansLast30Days} />
         <StatBox label="Offerte ricevute" value={stats.offersReceived} />
         <StatBox label="Mi piace ricevuti" value={stats.likesReceived} />
         <StatBox label="Conversione" value={`${stats.conversionRate}%`} />
-        <StatBox label="Ultima scansione" value={formatDate(stats.lastScanAt)} />
+        {!hideDealerQrMetrics && <StatBox label="Ultima scansione" value={formatDate(stats.lastScanAt)} />}
       </div>
     </AscariPopup>
   );

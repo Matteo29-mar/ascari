@@ -15,17 +15,17 @@ import {
   syncDealerSubscriptionFromStripe,
   registerDealerDevice,
 } from "../services/dealerSubscriptionService";
+import { getDealerArveBillingPeriod, getDealerArveTokenSummary } from "../services/dealerArveUsageService";
+import { fulfillDealerAddonCheckout, isDealerAddonSku, validateDealerAddonPrice } from "../services/dealerAddonService";
 
 const router = Router();
 
-async function validateConfiguredStripePrice(planCode: "STARTER" | "ADVANCED") {
+async function validateConfiguredStripePrice(planCode: "STARTER" | "MIDDLE" | "ADVANCED") {
   const plan = getDealerPlans()[planCode];
 
   if (!plan.stripePriceId) {
     const error: any = new Error(
-      planCode === "STARTER"
-        ? "STRIPE_DEALER_STARTER_PRICE_ID non configurato nel backend"
-        : "STRIPE_DEALER_ADVANCED_PRICE_ID non configurato nel backend"
+      `STRIPE_DEALER_${planCode}_PRICE_ID non configurato nel backend`
     );
     error.status = 503;
     error.code = "STRIPE_PRICE_NOT_CONFIGURED";
@@ -128,6 +128,7 @@ router.get("/me", async (req, res) => {
     await trySyncCurrentStripeSubscription(me.id);
 
     const state = await getDealerPlanState(me.id);
+    const tokenSummary = await getDealerArveTokenSummary(me.id);
 
     return res.json({
       ok: true,
@@ -138,6 +139,8 @@ router.get("/me", async (req, res) => {
         status: state.status,
         maxActiveCars: state.maxActiveCars,
         maxDevices: state.maxDevices,
+        monthlyArveTokens: state.monthlyArveTokens,
+        arveTokens: tokenSummary,
         activeDevices: state.activeDevices,
         remainingDevices: state.remainingDevices,
         statsEnabled: state.statsEnabled,
@@ -148,10 +151,16 @@ router.get("/me", async (req, res) => {
         remainingSlots: state.remainingSlots,
         currentPeriodStart: state.subscription.currentPeriodStart,
         currentPeriodEnd: state.subscription.currentPeriodEnd,
+        trialStartedAt: state.trialStartedAt,
+        trialEndsAt: state.trialEndsAt,
+        trialActive: state.trialActive,
+        selectedPlan: state.selectedPlan,
         cancelAtPeriodEnd: state.subscription.cancelAtPeriodEnd,
         cancelAt: state.subscription.cancelAt,
         hasStripeCustomer: !!state.subscription.stripeCustomerId,
         hasStripeSubscription: !!state.subscription.stripeSubscriptionId,
+        legacyPrice: !!state.subscription.stripePriceId &&
+          state.subscription.stripePriceId !== getDealerPlans()[state.billingPlan].stripePriceId,
       },
     });
   } catch (error: any) {
@@ -169,7 +178,7 @@ router.post("/checkout", async (req, res) => {
 
     if (!isDealerPlanCode(requestedPlan) || !isPaidDealerPlan(requestedPlan)) {
       return res.status(400).json({
-        error: "Seleziona un piano STARTER o ADVANCED",
+        error: "Seleziona un piano STARTER, MIDDLE o ADVANCED",
       });
     }
 
@@ -209,7 +218,7 @@ router.post("/checkout", async (req, res) => {
     }
 
     const { price } = await validateConfiguredStripePrice(
-      requestedPlan as "STARTER" | "ADVANCED"
+      requestedPlan as "STARTER" | "MIDDLE" | "ADVANCED"
     );
 
       const { dealer, customerId } = await ensureStripeCustomer(me.id);
@@ -229,6 +238,12 @@ router.post("/checkout", async (req, res) => {
       ),
       cancel_url: buildFrontendUrl("/dealer/plans?checkout=cancelled"),
       subscription_data: {
+        ...(state.trialActive && state.subscription.trialEndsAt
+          ? { trial_end: Math.floor(state.subscription.trialEndsAt.getTime() / 1000) }
+          : {}),
+        trial_settings: {
+          end_behavior: { missing_payment_method: "pause" },
+        },
         metadata: {
           ascariType: "DEALER_SUBSCRIPTION",
           ascariUserId: me.id,
@@ -315,7 +330,7 @@ router.post("/change-plan", async (req, res) => {
 
     const { plan: target, price: targetPrice } =
       await validateConfiguredStripePrice(
-        requestedPlan as "STARTER" | "ADVANCED"
+      requestedPlan as "STARTER" | "MIDDLE" | "ADVANCED"
       );
 
     const current = await stripe.subscriptions.retrieve(
@@ -380,6 +395,58 @@ router.post("/portal", async (req, res) => {
     return res.status(error?.status || error?.statusCode || 500).json({
       error: error?.message || "Errore apertura portale Stripe",
     });
+  }
+});
+
+router.post("/addons/checkout", async (req, res) => {
+  try {
+    const me = await requireMe(req);
+    const sku = req.body?.sku;
+    if (!isDealerAddonSku(sku)) return res.status(400).json({ error: "Pacchetto extra non valido" });
+    const state = await getDealerPlanState(me.id, { reconcile: false });
+    if (!state.plan || state.status !== "ACTIVE" || !state.subscription.currentPeriodEnd || state.subscription.currentPeriodEnd <= new Date()) {
+      return res.status(402).json({ error: "Lo Shop è disponibile con un abbonamento attivo e pagato." });
+    }
+    const { addon, price } = await validateDealerAddonPrice(sku);
+    const arvePeriod = getDealerArveBillingPeriod();
+    const { dealer, customerId } = await ensureStripeCustomer(me.id);
+    const checkout = await stripe.checkout.sessions.create({
+      mode: "payment",
+      customer: customerId,
+      client_reference_id: me.id,
+      payment_method_types: ["card"],
+      line_items: [{ price: price.id, quantity: 1 }],
+      success_url: buildFrontendUrl("/dealer/plans?addon=success&session_id={CHECKOUT_SESSION_ID}"),
+      cancel_url: buildFrontendUrl("/dealer/plans?addon=cancelled"),
+      metadata: {
+        ascariType: "DEALER_ADDON_CHECKOUT",
+        ascariAddonSku: sku,
+        ascariUserId: me.id,
+        ascariDealerProfileId: dealer.id,
+        ascariValidUntil: String(Math.floor(arvePeriod.end.getTime() / 1000)),
+      },
+    });
+    return res.json({ ok: true, url: checkout.url, checkoutSessionId: checkout.id, addon: addon.title });
+  } catch (error: any) {
+    return res.status(error?.status || error?.statusCode || 500).json({ error: error?.message || "Errore creazione acquisto extra" });
+  }
+});
+
+router.post("/addons/confirm-checkout", async (req, res) => {
+  try {
+    const me = await requireMe(req);
+    const sessionId = String(req.body?.sessionId || "").trim();
+    if (!sessionId) return res.status(400).json({ error: "Checkout session mancante" });
+    const session = await stripe.checkout.sessions.retrieve(sessionId);
+    if (session.client_reference_id !== me.id || session.metadata?.ascariUserId !== me.id || session.metadata?.ascariType !== "DEALER_ADDON_CHECKOUT") {
+      return res.status(403).json({ error: "Acquisto extra non valido per questo account" });
+    }
+    const purchase = await fulfillDealerAddonCheckout(session);
+    if (!purchase) return res.status(402).json({ error: "Pagamento non ancora confermato da Stripe" });
+    const arveTokens = await getDealerArveTokenSummary(me.id);
+    return res.json({ ok: true, type: purchase.type, quantity: purchase.quantity, validUntil: purchase.validUntil, arveTokens });
+  } catch (error: any) {
+    return res.status(error?.status || error?.statusCode || 500).json({ error: error?.message || "Errore conferma acquisto extra" });
   }
 });
 
@@ -472,7 +539,7 @@ router.get("/stats", async (req, res) => {
     if (!state.statsEnabled) {
       return res.status(403).json({
         code: "DEALER_STATS_PLAN_REQUIRED",
-        error: "Le statistiche per auto sono disponibili con il piano ADVANCED.",
+        error: "Le statistiche per auto sono disponibili con i piani MIDDLE e ADVANCED.",
       });
     }
 

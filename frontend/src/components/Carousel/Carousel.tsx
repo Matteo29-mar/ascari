@@ -68,6 +68,7 @@ export default function Carousel({ images, alt }: Props) {
                   '/cars/placeholder.jpg'
               }}
               loading="lazy"
+              decoding="async"
             />
           </div>
         ))}

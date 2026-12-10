@@ -1,0 +1,5 @@
+-- AlterTable
+ALTER TABLE "DealerSavedSearch" ALTER COLUMN "brands" DROP DEFAULT,
+ALTER COLUMN "models" DROP DEFAULT,
+ALTER COLUMN "fuelTypes" DROP DEFAULT,
+ALTER COLUMN "transmissions" DROP DEFAULT;

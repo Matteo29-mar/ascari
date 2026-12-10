@@ -7,14 +7,12 @@ import {
 } from "@clerk/clerk-react";
 import {
   getMyGarage,
-  getStripeAccountStatus,
-  createStripeOnboardingLink,
   getCarQrStats,
   getDealerSubscription,
 } from "../api";
 import { Link, useNavigate } from "react-router-dom";
 import LikeButton from "../components/LikeButton";
-import { http } from "../api";
+import InspectionBookingDialog from "../components/InspectionBookingDialog";
 import AscariPopup from "../components/AscariPopup";
 import QrStatsModal, { QrStats } from "../components/QrStatsModal";
 import { useRole } from "../hooks/useRole";
@@ -63,24 +61,6 @@ type PopupState = {
   confirmText?: string;
   cancelText?: string;
   onConfirm?: () => void;
-};
-
-type MatchSuggestion = {
-  slotId: number;
-  inspectorId: string;
-  inspectorName: string;
-  inspectorCity: string | null;
-  startAt: string;
-  endAt: string;
-};
-
-type StripeAccountStatus = {
-  accountId?: string | null;
-  status: "NOT_STARTED" | "PENDING" | "ENABLED";
-  chargesEnabled: boolean;
-  payoutsEnabled: boolean;
-  detailsSubmitted: boolean;
-  onboardingCompleted: boolean;
 };
 
 function BadgePerizia({ ok }: { ok: boolean }) {
@@ -241,36 +221,6 @@ function normalizeGarage(payload: any): MyGarageResponse {
   return { myCars, likedCars };
 }
 
-function todayISO() {
-  const d = new Date();
-  return d.toISOString().slice(0, 10);
-}
-
-function formatDateTimeLocal(v?: string | null) {
-  if (!v) return "";
-  const d = new Date(v);
-  if (isNaN(d.getTime())) return "";
-
-  return d.toLocaleString("it-IT", {
-    day: "2-digit",
-    month: "2-digit",
-    year: "numeric",
-    hour: "2-digit",
-    minute: "2-digit",
-  });
-}
-
-function formatTimeLocal(v?: string | null) {
-  if (!v) return "";
-  const d = new Date(v);
-  if (isNaN(d.getTime())) return "";
-
-  return d.toLocaleTimeString("it-IT", {
-    hour: "2-digit",
-    minute: "2-digit",
-  });
-}
-
 function formatEuro(value?: number | null) {
   const n = Number(value ?? 0);
   return new Intl.NumberFormat("it-IT", {
@@ -293,27 +243,12 @@ function MyGarageContent() {
   const [loading, setLoading] = useState(true);
   const [error, setError] = useState<string | null>(null);
 
-  const [uploadingCarId, setUploadingCarId] = useState<number | null>(null);
-
-  const [openReqModal, setOpenReqModal] = useState(false);
   const [reqCar, setReqCar] = useState<Car | null>(null);
-  const [reqDate, setReqDate] = useState<string>(todayISO());
-  const [reqStart, setReqStart] = useState<string>("09:00");
-  const [reqEnd, setReqEnd] = useState<string>("10:00");
-  const [reqLoading, setReqLoading] = useState(false);
-  const [reqErr, setReqErr] = useState<string | null>(null);
 
-  const [expandedRadiusKm, setExpandedRadiusKm] = useState<number>(100);
-  const [showRadiusSearch, setShowRadiusSearch] = useState(false);
-  const [pendingSuggestion, setPendingSuggestion] =
-    useState<MatchSuggestion | null>(null);
-
-  const [stripeStatus, setStripeStatus] = useState<StripeAccountStatus | null>(null);
-  const [stripeBusy, setStripeBusy] = useState(false);
   const [qrStatsOpen, setQrStatsOpen] = useState(false);
   const [qrStatsLoading, setQrStatsLoading] = useState(false);
   const [qrStats, setQrStats] = useState<QrStats | null>(null);
-  const [dealerStatsEnabled, setDealerStatsEnabled] = useState(true);
+  const [isAdvancedDealer, setIsAdvancedDealer] = useState(false);
 
   const [popup, setPopup] = useState<PopupState>({
     open: false,
@@ -331,18 +266,6 @@ function MyGarageContent() {
       message: "",
       variant: "info",
     });
-  }
-
-  async function loadStripeStatus() {
-    try {
-      const token = await getToken();
-      if (!token) return;
-
-      const status = await getStripeAccountStatus(token);
-      setStripeStatus(status);
-    } catch (e) {
-      console.error("Errore stato Stripe:", e);
-    }
   }
 
   async function loadGarage() {
@@ -364,16 +287,14 @@ function MyGarageContent() {
       if (isDealer) {
         try {
           const subscription = await getDealerSubscription(token);
-          setDealerStatsEnabled(!!subscription?.current?.statsEnabled);
+          setIsAdvancedDealer(subscription?.current?.plan === "ADVANCED");
         } catch (subscriptionError) {
           console.error("Errore piano concessionaria:", subscriptionError);
-          setDealerStatsEnabled(false);
+          setIsAdvancedDealer(false);
         }
       } else {
-        setDealerStatsEnabled(true);
+        setIsAdvancedDealer(false);
       }
-
-      await loadStripeStatus();
     } catch (e: any) {
       console.error("Errore caricamento garage:", e);
       setError(e?.message || "Errore caricamento garage");
@@ -387,263 +308,6 @@ function MyGarageContent() {
     loadGarage();
     // eslint-disable-next-line react-hooks/exhaustive-deps
   }, [isDealer]);
-
-  async function handleEnablePayments() {
-    try {
-      const token = await getToken();
-      if (!token) {
-        openPopup({
-          open: true,
-          title: "Accesso richiesto",
-          message: "Devi essere loggato per abilitare i pagamenti.",
-          variant: "warning",
-        });
-        return;
-      }
-
-      setStripeBusy(true);
-      const data = await createStripeOnboardingLink(token);
-
-      if (!data?.url) {
-        throw new Error("Link onboarding Stripe non disponibile");
-      }
-
-      window.location.href = data.url;
-    } catch (e: any) {
-      openPopup({
-        open: true,
-        title: "Errore Stripe",
-        message:
-          e?.response?.data?.error ||
-          e?.message ||
-          "Impossibile avviare l’onboarding Stripe.",
-        variant: "error",
-      });
-    } finally {
-      setStripeBusy(false);
-    }
-  }
-
-  async function uploadPerizia(carId: number, file: File) {
-    try {
-      const token = await getToken();
-      if (!token) {
-        openPopup({
-          open: true,
-          title: "Accesso richiesto",
-          message: "Devi essere loggato per caricare la perizia.",
-          variant: "warning",
-        });
-        return;
-      }
-
-      const fd = new FormData();
-      fd.append("file", file);
-
-      setUploadingCarId(carId);
-
-      await http.post(`/cars/${carId}/perizia/upload`, fd, {
-        headers: {
-          Authorization: `Bearer ${token}`,
-          "Content-Type": "multipart/form-data",
-        },
-      });
-
-      openPopup({
-        open: true,
-        title: "Perizia caricata",
-        message: "La perizia è stata caricata con successo.",
-        variant: "success",
-      });
-
-      await loadGarage();
-    } catch (e: any) {
-      console.error(e);
-      openPopup({
-        open: true,
-        title: "Errore upload",
-        message:
-          e?.response?.data?.error || e?.message || "Errore upload perizia",
-        variant: "error",
-      });
-    } finally {
-      setUploadingCarId(null);
-    }
-  }
-
-  function openContactInspector(car: Car) {
-    setReqErr(null);
-    setReqCar(car);
-    setReqDate(todayISO());
-    setReqStart("09:00");
-    setReqEnd("10:00");
-    setExpandedRadiusKm(100);
-    setShowRadiusSearch(false);
-    setPendingSuggestion(null);
-    setOpenReqModal(true);
-  }
-
-  async function acceptSuggestedSlot(slotId: number) {
-    if (!reqCar) return;
-
-    setReqLoading(true);
-    setReqErr(null);
-
-    try {
-      const token = await getToken();
-      if (!token) {
-        setReqErr("Non sei autenticato");
-        return;
-      }
-
-      const { data } = await http.post(
-        "/inspector/inspections/request",
-        {
-          carId: reqCar.id,
-          requestedDate: reqDate,
-          startTime: reqStart,
-          endTime: reqEnd,
-          suggestedSlotId: slotId,
-        },
-        { headers: { Authorization: `Bearer ${token}` } }
-      );
-
-      if (!data?.ok || !data?.match) {
-        throw new Error(data?.error || "Impossibile confermare la proposta");
-      }
-
-      setPendingSuggestion(null);
-      setShowRadiusSearch(false);
-      setOpenReqModal(false);
-      setReqCar(null);
-
-      openPopup({
-        open: true,
-        title: "Richiesta inviata",
-        message:
-          "Hai accettato l’orario alternativo. La richiesta è stata inviata correttamente.",
-        variant: "success",
-      });
-    } catch (e: any) {
-      setReqErr(e?.response?.data?.error ?? e?.message ?? "Errore");
-    } finally {
-      setReqLoading(false);
-    }
-  }
-
-  async function submitInspectionRequest(useExpandedRadius = false) {
-    if (!reqCar) return;
-
-    setReqErr(null);
-    setReqLoading(true);
-
-    try {
-      const token = await getToken();
-      if (!token) {
-        setReqErr("Non sei autenticato");
-        return;
-      }
-
-      const payload: any = {
-        carId: reqCar.id,
-        requestedDate: reqDate,
-        startTime: reqStart,
-        endTime: reqEnd,
-      };
-
-      if (useExpandedRadius) {
-        payload.expandedRadiusKm = expandedRadiusKm;
-      }
-
-      const { data } = await http.post(
-        "/inspector/inspections/request",
-        payload,
-        { headers: { Authorization: `Bearer ${token}` } }
-      );
-
-      if (!data?.ok) {
-        throw new Error(data?.error || "Richiesta fallita");
-      }
-
-      if (data.match) {
-        setOpenReqModal(false);
-        setReqCar(null);
-        setPendingSuggestion(null);
-        setShowRadiusSearch(false);
-
-        let successMessage =
-          "Un periziatore ha disponibilità. La tua richiesta è stata inviata correttamente.";
-
-        if (data.step === "RADIUS_MATCH") {
-          successMessage =
-            "Abbiamo trovato un periziatore allargando il raggio di ricerca. La richiesta è stata inviata correttamente.";
-        }
-
-        openPopup({
-          open: true,
-          title: "Richiesta inviata",
-          message: successMessage,
-          variant: "success",
-        });
-
-        return;
-      }
-
-      if (data.step === "CITY_OTHER_TIME" && data.suggestion) {
-        setPendingSuggestion(data.suggestion);
-
-        const start = formatDateTimeLocal(data.suggestion.startAt);
-        const end = formatTimeLocal(data.suggestion.endAt);
-
-        openPopup({
-          open: true,
-          title: "Orario alternativo trovato",
-          message:
-            `Nessuno disponibile all’orario richiesto.\n` +
-            `Abbiamo trovato ${data.suggestion.inspectorName}` +
-            `${data.suggestion.inspectorCity ? ` a ${data.suggestion.inspectorCity}` : ""}` +
-            ` in questo orario:\n${start} - ${end}\n\nAccetti questa alternativa?`,
-          variant: "info",
-          confirmText: "Accetta",
-          cancelText: "Annulla",
-          onConfirm: () => {
-            closePopup();
-            acceptSuggestedSlot(data.suggestion.slotId);
-          },
-        });
-
-        return;
-      }
-
-      if (data.step === "ASK_EXPAND_RADIUS") {
-        setShowRadiusSearch(true);
-
-        openPopup({
-          open: true,
-          title: "Nessun match in città",
-          message:
-            data.message ||
-            "Non abbiamo trovato nessuno nella tua città. Puoi allargare il raggio di ricerca qui sotto.",
-          variant: "warning",
-        });
-
-        return;
-      }
-
-      openPopup({
-        open: true,
-        title: "Nessun match disponibile",
-        message:
-          data?.message ||
-          "I nostri periziatori sono impegnati. Prova un altro giorno o un altro orario.",
-        variant: "warning",
-      });
-    } catch (e: any) {
-      setReqErr(e?.response?.data?.error ?? e?.message ?? "Errore");
-    } finally {
-      setReqLoading(false);
-    }
-  }
 
   async function openQrStats(car: Car) {
     try {
@@ -685,13 +349,31 @@ function MyGarageContent() {
 
   const myCars = Array.isArray(data.myCars) ? data.myCars : [];
   const likedCars = Array.isArray(data.likedCars) ? data.likedCars : [];
+  const privateActiveCount = myCars.filter(
+    (car) =>
+      car.marketStatus === "AVAILABLE" &&
+      car.paymentStatus !== "SOLD" &&
+      !car.soldAt &&
+      !car.visuallyRemovedAt
+  ).length;
 
-  const stripeBadge = (() => {
-    if (!stripeStatus) return { text: "Non disponibile", color: "#94a3b8" };
-    if (stripeStatus.status === "ENABLED") return { text: "Abilitato", color: "#34d399" };
-    if (stripeStatus.status === "PENDING") return { text: "In verifica", color: "#fbbf24" };
-    return { text: "Non configurato", color: "#94a3b8" };
-  })();
+  function handleNewPrivateCar() {
+    if (!isDealer && privateActiveCount >= 10) {
+      openPopup({
+        open: true,
+        title: "Limite auto raggiunto",
+        message:
+          "Hai troppe auto vendine alcune per inserirne di nuove, oppure elimina quelle che non riesci a vendere!",
+        variant: "warning",
+        confirmText: "Chiudi",
+      });
+      return;
+    }
+
+    nav("/cars/new");
+  }
+
+
 
   return (
     <div style={{ padding: "2rem 1rem" }}>
@@ -710,6 +392,7 @@ function MyGarageContent() {
       {qrStatsOpen && qrStats && (
           <QrStatsModal
             stats={qrStats}
+            hideDealerQrMetrics={isDealer && isAdvancedDealer}
             onClose={() => {
               setQrStatsOpen(false);
               setQrStats(null);
@@ -717,74 +400,31 @@ function MyGarageContent() {
           />
         )}
 
-      <h1 style={{ marginBottom: "1.5rem" }}>Il mio garage</h1>
-
-      <section className="card" style={{ marginBottom: "2rem" }}>
-        <div className="card-body">
-          <div
-            style={{
-              display: "flex",
-              justifyContent: "space-between",
-              gap: 16,
-              alignItems: "center",
-              flexWrap: "wrap",
-            }}
-          >
-            <div>
-              <h2 style={{ margin: 0 }}>Pagamenti Stripe</h2>
-              <p className="muted" style={{ marginTop: 8, marginBottom: 0, lineHeight: 1.6 }}>
-                Collega il tuo account Stripe per ricevere i soldi delle vendite su Ascari.
-              </p>
-            </div>
-
-            <button
-              className="btn"
-              type="button"
-              onClick={handleEnablePayments}
-              disabled={stripeBusy}
-              style={{ minWidth: 220 }}
-            >
-              {stripeBusy
-                ? "Attendere..."
-                : stripeStatus?.status === "ENABLED"
-                ? "Aggiorna dati pagamenti"
-                : "Abilita pagamenti"}
-            </button>
-          </div>
-
-          <div
-            style={{
-              marginTop: 16,
-              display: "inline-flex",
-              alignItems: "center",
-              gap: 8,
-              padding: "8px 12px",
-              borderRadius: 999,
-              border: `1px solid ${stripeBadge.color}55`,
-              background: `${stripeBadge.color}22`,
-              color: stripeBadge.color,
-              fontWeight: 800,
-            }}
-          >
+      <div className="garage-title-row">
+        <h1 style={{ margin: 0 }}>Il mio garage</h1>
+        <div className="garage-title-actions">
+          {!isDealer && (
             <span
-              style={{
-                width: 8,
-                height: 8,
-                borderRadius: "50%",
-                background: stripeBadge.color,
-              }}
-            />
-            Stato pagamenti: {stripeBadge.text}
-          </div>
+              className={`garage-car-limit-badge${privateActiveCount >= 10 ? " limit" : ""}`}
+              title="Massimo 10 auto private contemporaneamente pubblicate"
+            >
+              {privateActiveCount} / 10 auto
+            </span>
+          )}
+          <button className="btn" type="button" onClick={handleNewPrivateCar}>
+            + Inserisci auto
+          </button>
         </div>
-      </section>
+      </div>
+
+
 
       <section>
         <h2>Le mie auto</h2>
         {myCars.length === 0 && <p>Non hai ancora caricato auto.</p>}
 
         <div className="grid">
-          {myCars.map((car) => {
+          {myCars.map((car, index) => {
             const imgSrc =
               car.coverUrl ||
               (Array.isArray(car.photos) && car.photos[0]) ||
@@ -793,8 +433,8 @@ function MyGarageContent() {
             const periziata = !!car.isPeriziata;
 
             return (
-              <article key={car.id} className="card">
-                <img src={imgSrc} className="card-image" alt="cover" />
+              <article key={car.id} className="card garage-car-card">
+                <img src={imgSrc} className="card-image" alt={`${car.make} ${car.model}`} loading={index < 3 ? "eager" : "lazy"} decoding="async" />
 
                 <div className="card-body">
                   <div
@@ -844,49 +484,10 @@ function MyGarageContent() {
                           alignItems: "center",
                         }}
                       >
-                        <label
-                          className="btn secondary"
-                          style={{
-                            display: "inline-flex",
-                            alignItems: "center",
-                            gap: 8,
-                            cursor: "pointer",
-                          }}
-                          title="Carica PDF perizia"
-                        >
-                          {uploadingCarId === car.id
-                            ? "Caricamento..."
-                            : "Carica perizia (PDF)"}
-                          <input
-                            type="file"
-                            accept="application/pdf"
-                            hidden
-                            disabled={uploadingCarId === car.id}
-                            onChange={(e) => {
-                              const file = e.target.files?.[0];
-                              if (!file) return;
-
-                              if (file.type !== "application/pdf") {
-                                openPopup({
-                                  open: true,
-                                  title: "File non valido",
-                                  message: "Carica un file PDF.",
-                                  variant: "warning",
-                                });
-                                e.currentTarget.value = "";
-                                return;
-                              }
-
-                              uploadPerizia(car.id, file);
-                              e.currentTarget.value = "";
-                            }}
-                          />
-                        </label>
-
                         <button
                           className="btn"
                           type="button"
-                          onClick={() => openContactInspector(car)}
+                          onClick={() => setReqCar(car)}
                           title="Invia richiesta perizia"
                         >
                           Contatta periziatore
@@ -897,23 +498,14 @@ function MyGarageContent() {
                         className="muted"
                         style={{ marginTop: 8, marginBottom: 0 }}
                       >
-                        Seleziona giorno e orario: il sistema cercherà un
-                        periziatore disponibile nella tua area.
+                        Scegli giorno e orario per confrontare le officine disponibili vicino all’auto.
                       </p>
                     </div>
                   )}
 
-                  <div
-                    className="card-actions"
-                    style={{
-                      marginTop: 14,
-                      display: "flex",
-                      gap: 10,
-                      flexWrap: "wrap",
-                    }}
-                  >
-                    <Link className="btn" to={`/cars/${car.id}`}>
-                      Dettaglio modello
+                  <div className="card-actions garage-owner-actions">
+                    <Link className="btn garage-action-primary" to={`/cars/${car.id}`}>
+                      Dettaglio modello <span aria-hidden="true">↗</span>
                     </Link>
 
                     {car.marketStatus === "SOLD_PENDING_REMOVAL" ||
@@ -935,7 +527,7 @@ function MyGarageContent() {
                         Configura pagamento
                       </button>
                     )}
-                    {(!isDealer || dealerStatsEnabled) && (
+                    {(!isDealer || isAdvancedDealer) && (
                       <button
                         className="btn secondary"
                         type="button"
@@ -971,8 +563,8 @@ function MyGarageContent() {
               "/cars/placeholder.jpg";
 
             return (
-              <article key={car.id} className="card">
-                <img src={imgSrc} className="card-image" alt="cover" />
+              <article key={car.id} className="card garage-car-card">
+                <img src={imgSrc} className="card-image" alt={`${car.make} ${car.model}`} loading="lazy" decoding="async" />
 
                 <div className="card-body">
                   <h3>{car.title}</h3>
@@ -980,10 +572,10 @@ function MyGarageContent() {
                     {car.make} {car.model} ({car.year})
                   </p>
 
-                  <div className="card-actions">
+                  <div className="card-actions garage-liked-actions">
                     <LikeButton carId={car.id} initialLiked={true} />
-                    <Link className="btn" to={`/cars/${car.id}`}>
-                      Dettaglio modello
+                    <Link className="btn garage-action-primary" to={`/cars/${car.id}`}>
+                      Dettaglio modello <span aria-hidden="true">↗</span>
                     </Link>
                   </div>
                 </div>
@@ -993,151 +585,12 @@ function MyGarageContent() {
         </div>
       </section>
 
-      {openReqModal && reqCar && (
-        <div
-          className="ascari-modal"
-          onClick={() => !reqLoading && setOpenReqModal(false)}
-        >
-          <div
-            className="ascari-modal-box"
-            onClick={(e) => e.stopPropagation()}
-          >
-            <h3>Contatta periziatore</h3>
-            <p className="muted">
-              Auto: <b>{reqCar.title}</b>
-            </p>
-
-            <div style={{ display: "grid", gap: 12, marginTop: 14 }}>
-              <label>
-                Giorno
-                <input
-                  type="date"
-                  value={reqDate}
-                  onChange={(e) => setReqDate(e.target.value)}
-                />
-              </label>
-
-              <div
-                style={{
-                  display: "grid",
-                  gap: 12,
-                  gridTemplateColumns: "1fr 1fr",
-                }}
-              >
-                <label>
-                  Ora inizio
-                  <input
-                    type="time"
-                    value={reqStart}
-                    onChange={(e) => setReqStart(e.target.value)}
-                  />
-                </label>
-
-                <label>
-                  Ora fine
-                  <input
-                    type="time"
-                    value={reqEnd}
-                    onChange={(e) => setReqEnd(e.target.value)}
-                  />
-                </label>
-              </div>
-
-              {pendingSuggestion && (
-                <div
-                  style={{
-                    padding: 12,
-                    borderRadius: 12,
-                    border: "1px solid rgba(255,255,255,0.12)",
-                    background: "rgba(255,255,255,0.04)",
-                  }}
-                >
-                  <div style={{ fontWeight: 800, marginBottom: 6 }}>
-                    Proposta trovata nella tua città
-                  </div>
-                  <div className="muted" style={{ lineHeight: 1.5 }}>
-                    <div>
-                      Periziatore: <b>{pendingSuggestion.inspectorName}</b>
-                    </div>
-                    {pendingSuggestion.inspectorCity && (
-                      <div>
-                        Città: <b>{pendingSuggestion.inspectorCity}</b>
-                      </div>
-                    )}
-                    <div>
-                      Orario:{" "}
-                      <b>
-                        {formatDateTimeLocal(pendingSuggestion.startAt)} -{" "}
-                        {formatTimeLocal(pendingSuggestion.endAt)}
-                      </b>
-                    </div>
-                  </div>
-                </div>
-              )}
-
-              {showRadiusSearch && (
-                <div
-                  style={{
-                    marginTop: 8,
-                    padding: 12,
-                    borderRadius: 12,
-                    border: "1px solid rgba(255,255,255,0.12)",
-                    background: "rgba(255,255,255,0.04)",
-                  }}
-                >
-                  <div style={{ fontWeight: 700, marginBottom: 8 }}>
-                    Allarga il raggio di ricerca
-                  </div>
-
-                  <label style={{ display: "block" }}>
-                    Raggio: <b>{expandedRadiusKm} km</b>
-                    <input
-                      type="range"
-                      min={20}
-                      max={300}
-                      step={10}
-                      value={expandedRadiusKm}
-                      onChange={(e) =>
-                        setExpandedRadiusKm(Number(e.target.value))
-                      }
-                      style={{ width: "100%", marginTop: 8 }}
-                    />
-                  </label>
-
-                  <button
-                    className="btn"
-                    type="button"
-                    style={{ marginTop: 12, width: "100%" }}
-                    onClick={() => submitInspectionRequest(true)}
-                    disabled={reqLoading}
-                  >
-                    {reqLoading ? "Ricerca..." : "Cerca nel raggio"}
-                  </button>
-                </div>
-              )}
-
-              {reqErr && <div style={{ color: "var(--danger)" }}>{reqErr}</div>}
-            </div>
-
-            <button
-              className="btn"
-              style={{ marginTop: 18, width: "100%" }}
-              onClick={() => submitInspectionRequest(false)}
-              disabled={reqLoading}
-            >
-              {reqLoading ? "Invio..." : "Invia richiesta"}
-            </button>
-
-            <button
-              className="btn ghost"
-              style={{ marginTop: 10, width: "100%" }}
-              onClick={() => setOpenReqModal(false)}
-              disabled={reqLoading}
-            >
-              Chiudi
-            </button>
-          </div>
-        </div>
+      {reqCar && (
+        <InspectionBookingDialog carId={reqCar.id} carLabel={reqCar.title} onClose={() => setReqCar(null)}
+          onBooked={() => {
+            setReqCar(null);
+            openPopup({ open: true, title: "Richiesta inviata", message: "Il periziatore scelto ha ricevuto la richiesta di appuntamento.", variant: "success" });
+          }} />
       )}
     </div>
   );

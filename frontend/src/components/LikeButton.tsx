@@ -54,27 +54,23 @@ export default function LikeButton({
 
   return (
     <button
+      type="button"
       onClick={toggle}
+      disabled={disabled}
+      aria-label={liked ? "Rimuovi dai preferiti" : "Aggiungi ai preferiti"}
+      title={disabled ? "Preferito" : liked ? "Rimuovi dai preferiti" : "Aggiungi ai preferiti"}
+      aria-pressed={liked}
       className={`like-button ${anim ? "like-anim" : ""}`}
       style={{
         fontSize: "1.6rem",
         display: "flex",
         alignItems: "center",
         gap: 6,
-        cursor: disabled ? "not-allowed" : "pointer",
+        cursor: disabled ? "default" : "pointer",
       }}
     >
       <span>{liked ? "❤️" : "🤍"}</span>
 
-      <style>{`
-        .like-anim {
-          transform: scale(1.3);
-          transition: transform 0.2s ease;
-        }
-        .like-button {
-          transition: transform 0.2s ease;
-        }
-      `}</style>
     </button>
   );
 }

@@ -6,8 +6,6 @@ import AscariPopup from "../components/AscariPopup";
 import { useAuth, useClerk } from "@clerk/clerk-react";
 import { useOffers } from "../context/OfferContext";
 import SoldCarPopup from "../components/SoldCarPopup";
-import { getCarQrCode } from "../api";
-import { downloadCarQrCode } from "../utils/qrCode";
 import CarColorValue from "../components/CarColorPicker/CarColorValue";
 
 type CarMarketStatus = "AVAILABLE" | "SOLD_PENDING_REMOVAL" | "REMOVED_AFTER_SALE";
@@ -120,6 +118,8 @@ export default function CarDetail() {
   const [err, setErr] = useState<string | null>(null);
   const [loading, setLoading] = useState(true);
   const [deleting, setDeleting] = useState(false);
+  const [deleteConfirmationOpen, setDeleteConfirmationOpen] = useState(false);
+  const [deleteConfirmationText, setDeleteConfirmationText] = useState("");
 
   const [showOfferPopup, setShowOfferPopup] = useState(false);
   const [thanksPopup, setThanksPopup] = useState(false);
@@ -381,50 +381,8 @@ export default function CarDetail() {
 
   async function onDelete() {
     if (!id) return;
-
-    openConfirmPopup({
-      title: isSold ? "Rimuovere questa auto dal garage?" : "Eliminare definitivamente questo veicolo?",
-      message: isSold
-        ? "La card verrà rimossa dal garage, ma lo storico della vendita resterà disponibile."
-        : "Questa azione non può essere annullata.",
-      variant: "warning",
-      confirmText: isSold ? "Sì, rimuovi" : "Sì, elimina",
-      cancelText: "Annulla",
-      onConfirm: runDelete,
-    });
-  }
-
-  async function downloadQrCode() {
-    try {
-      if (!isSignedIn) {
-        openSignIn({
-          redirectUrl: window.location.href,
-        });
-        return;
-      }
-
-      const token = await getToken();
-
-      if (!token) {
-        openSignIn({ redirectUrl: window.location.href });
-        return;
-      }
-
-      const data = await getCarQrCode(currentCar.id, token);
-
-      if (!data?.qrUrl) {
-        throw new Error("URL QR non disponibile");
-      }
-
-      await downloadCarQrCode({
-        qrUrl: data.qrUrl,
-        carId: currentCar.id,
-        make: currentCar.make,
-        model: currentCar.model,
-      });
-    } catch (e: any) {
-      openErrorPopup(e?.message || "Errore download QR", "Download QR non riuscito");
-    }
+    setDeleteConfirmationText("");
+    setDeleteConfirmationOpen(true);
   }
 
   async function downloadPerizia() {
@@ -552,14 +510,15 @@ export default function CarDetail() {
           {canEdit && (
               <>
                 <button
-                  className="btn secondary"
+                  className="btn"
                   type="button"
-                  onClick={downloadQrCode}
-                  title="Scarica QR Code"
+                  onClick={onDelete}
+                  disabled={deleting}
+                  title={isSold ? "Rimuovi dal garage" : "Elimina veicolo"}
+                  style={{ background: "#dc2626", color: "#fff", border: "1px solid #dc2626", marginRight: "auto" }}
                 >
-                  Scarica QR
+                  {deleting ? "Elimino…" : isSold ? "Rimuovi dal garage" : "Elimina"}
                 </button>
-
                 {!isSold && (
                   <Link
                     className="btn secondary"
@@ -570,19 +529,6 @@ export default function CarDetail() {
                   </Link>
                 )}
 
-              <button
-                className="btn"
-                onClick={onDelete}
-                disabled={deleting}
-                title={isSold ? "Rimuovi dal garage" : "Elimina veicolo"}
-                style={{
-                  border: "1px solid #ef4444",
-                  color: "#ef4444",
-                  background: "transparent",
-                }}
-              >
-                {deleting ? "Elimino…" : isSold ? "Rimuovi dal garage" : "Elimina"}
-              </button>
             </>
           )}
         </div>
@@ -873,6 +819,40 @@ export default function CarDetail() {
           }
           closeOnBackdrop={!popup.loading}
         />
+      )}
+
+      {deleteConfirmationOpen && (
+        <AscariPopup
+          title={isSold ? "Rimuovere l’auto dal garage?" : "Conferma eliminazione auto"}
+          message={isSold
+            ? "La card verrà rimossa dal garage, ma lo storico della vendita resterà disponibile."
+            : "Per confermare, digita esattamente Elimina auto. Questa azione non può essere annullata."}
+          variant="warning"
+          confirmText={isSold ? "Rimuovi auto" : "Elimina auto"}
+          cancelText="Annulla"
+          dangerConfirm
+          confirmDisabled={!isSold && deleteConfirmationText !== "Elimina auto"}
+          onClose={() => setDeleteConfirmationOpen(false)}
+          onCancel={() => setDeleteConfirmationOpen(false)}
+          onConfirm={async () => {
+            if (!isSold && deleteConfirmationText !== "Elimina auto") return;
+            setDeleteConfirmationOpen(false);
+            await runDelete();
+          }}
+        >
+          {!isSold && (
+            <label style={{ display: "grid", gap: 8 }}>
+              <span className="muted">Scrivi “Elimina auto”</span>
+              <input
+                className="input"
+                value={deleteConfirmationText}
+                onChange={(event) => setDeleteConfirmationText(event.target.value)}
+                autoComplete="off"
+                autoFocus
+              />
+            </label>
+          )}
+        </AscariPopup>
       )}
     </>
   );

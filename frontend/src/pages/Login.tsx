@@ -13,7 +13,7 @@ export default function Login() {
     try {
       const { data } = await http.post('/auth/login', { email, password })
       localStorage.setItem('token', data.token)
-      nav('/cars')
+      nav('/', { replace: true })
     } catch (e: any) {
       setErr(e?.response?.data?.error || 'Login failed')
     }

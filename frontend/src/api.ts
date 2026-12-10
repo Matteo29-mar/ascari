@@ -60,6 +60,18 @@ export async function analyzeCarWithArve(
   return res.data;
 }
 
+// Calcolo temporaneo per il calcolatore concessionari: non crea una card.
+export async function previewDealerArve(
+  data: Record<string, unknown>,
+  token: string
+): Promise<ArvePricingAnalysis> {
+  const res = await http.post("/arve/dealer-preview", data, {
+    headers: { Authorization: `Bearer ${token}` },
+    timeout: 35_000,
+  });
+  return res.data;
+}
+
 // Accetta i prezzi ARVE oppure conserva quelli originali
 export async function saveArvePricingDecision(
   carId: number,
@@ -160,6 +172,7 @@ export async function configureCarPayment(
   carId: number,
   payload: {
     salePriceEur: number;
+    transportRequested?: boolean;
   },
   token: string
 ) {
@@ -225,7 +238,7 @@ export async function getDealerSubscription(token: string) {
 }
 
 export async function createDealerSubscriptionCheckout(
-  plan: "STARTER" | "ADVANCED",
+  plan: "STARTER" | "MIDDLE" | "ADVANCED",
   token: string
 ) {
   const res = await http.post(
@@ -249,7 +262,7 @@ export async function confirmDealerSubscriptionCheckout(
 }
 
 export async function changeDealerSubscriptionPlan(
-  plan: "STARTER" | "ADVANCED",
+  plan: "STARTER" | "MIDDLE" | "ADVANCED",
   token: string
 ) {
   const res = await http.post(
@@ -297,5 +310,99 @@ export async function revokeDealerDevice(deviceId: string, token: string) {
   const res = await http.delete(`/dealer-subscriptions/devices/${deviceId}`, {
     headers: { Authorization: `Bearer ${token}` },
   });
+  return res.data;
+}
+
+export async function createDealerAddonCheckout(sku: "DEVICE_1" | "TOKEN_10" | "TOKEN_20" | "TOKEN_30", token: string) {
+  const res = await http.post("/dealer-subscriptions/addons/checkout", { sku }, {
+    headers: { Authorization: `Bearer ${token}` },
+  });
+  return res.data;
+}
+
+export async function confirmDealerAddonCheckout(sessionId: string, token: string) {
+  const res = await http.post("/dealer-subscriptions/addons/confirm-checkout", { sessionId }, {
+    headers: { Authorization: `Bearer ${token}` },
+  });
+  return res.data;
+}
+
+// =========================
+// RICERCHE PREMIUM CONCESSIONARIA
+// =========================
+export async function getDealerSavedSearches(token: string) {
+  const res = await http.get("/dealer-saved-searches", {
+    headers: { Authorization: `Bearer ${token}` },
+  });
+  return res.data;
+}
+
+export async function createDealerSavedSearch(payload: any, token: string) {
+  const res = await http.post("/dealer-saved-searches", payload, {
+    headers: { Authorization: `Bearer ${token}` },
+  });
+  return res.data;
+}
+
+export async function deleteDealerSavedSearch(id: string, token: string) {
+  const res = await http.delete(`/dealer-saved-searches/${id}`, {
+    headers: { Authorization: `Bearer ${token}` },
+  });
+  return res.data;
+}
+
+export async function getDealerSavedSearchResults(
+  id: string,
+  token: string,
+  page = 1,
+  pageSize = 6
+) {
+  const res = await http.get(`/dealer-saved-searches/${id}/results`, {
+    params: { page, pageSize },
+    headers: { Authorization: `Bearer ${token}` },
+  });
+  return res.data;
+}
+
+// =========================
+// FOTO PERIZIA SU S3
+// =========================
+export async function getInspectionPhotos(inspectionRequestId: number, token: string) {
+  const res = await http.get(`/inspection-reports/request/${inspectionRequestId}/photos`, {
+    headers: { Authorization: `Bearer ${token}` },
+  });
+  return res.data;
+}
+
+export async function uploadInspectionPhoto(
+  inspectionRequestId: number,
+  type: string,
+  file: File,
+  token: string
+) {
+  const form = new FormData();
+  form.append("file", file);
+  const res = await http.post(
+    `/inspection-reports/request/${inspectionRequestId}/photos/${type}`,
+    form,
+    {
+      headers: {
+        Authorization: `Bearer ${token}`,
+        "Content-Type": "multipart/form-data",
+      },
+    }
+  );
+  return res.data;
+}
+
+export async function deleteInspectionPhoto(
+  inspectionRequestId: number,
+  type: string,
+  token: string
+) {
+  const res = await http.delete(
+    `/inspection-reports/request/${inspectionRequestId}/photos/${type}`,
+    { headers: { Authorization: `Bearer ${token}` } }
+  );
   return res.data;
 }

@@ -12,10 +12,9 @@ const router = Router();
 const ASCARI_FEE_PERCENT = 10;
 const INSPECTION_CASHOUT_AMOUNT_EUR = 120;
 
-function computeSalePaymentBreakdown(salePriceEur: number, isPeriziata: boolean) {
+function computeSalePaymentBreakdown(salePriceEur: number, inspectionFeeEur: number) {
   const gross = Math.round(Number(salePriceEur));
   const ascariFeeEur = Math.round((gross * ASCARI_FEE_PERCENT) / 100);
-  const inspectionFeeEur = INSPECTION_CASHOUT_AMOUNT_EUR;
   const sellerNetEur = Math.max(gross - ascariFeeEur - inspectionFeeEur, 0);
 
   return {
@@ -291,6 +290,7 @@ async function createSaleHistoryIfNeeded(params: {
         amountEur: payment.amountEur,
         ascariFeeEur: payment.ascariFeeEur,
         inspectionFeeEur: payment.inspectionFeeEur ?? 0,
+        transportFeeEur: payment.transportFeeEur ?? 0,
         sellerNetEur: payment.sellerNetEur,
         currency: payment.currency || "eur",
 
@@ -449,7 +449,7 @@ router.post("/inspection-reports/:reportId/cashout", async (req, res) => {
 
     const reportId = Number(req.params.reportId);
     if (!Number.isFinite(reportId) || reportId <= 0) {
-      return res.status(400).json({ error: "ID resoconto non valido" });
+      return res.status(400).json({ error: "ID report non valido" });
     }
 
     const report = await prisma.inspectionReport.findFirst({
@@ -464,6 +464,14 @@ router.post("/inspection-reports/:reportId/cashout", async (req, res) => {
             make: true,
             model: true,
             year: true,
+            marketStatus: true,
+          },
+        },
+        inspectionRequest: {
+          select: {
+            quotedPriceCents: true,
+            sellerPaymentStatus: true,
+            seller: { select: { accountStatus: true } },
           },
         },
         cashout: true,
@@ -472,7 +480,17 @@ router.post("/inspection-reports/:reportId/cashout", async (req, res) => {
 
     if (!report) {
       return res.status(404).json({
-        error: "Resoconto non trovato o non autorizzato",
+        error: "Report non trovato o non autorizzato",
+      });
+    }
+
+    const saleCompleted = ["SOLD_PENDING_REMOVAL", "REMOVED_AFTER_SALE"].includes(report.car.marketStatus);
+    const sellerSettled = report.inspectionRequest.sellerPaymentStatus === "PAID";
+    const sellerAccountDeleted = report.inspectionRequest.seller.accountStatus === "DELETED";
+    if (!saleCompleted && !sellerSettled && !sellerAccountDeleted) {
+      return res.status(409).json({
+        code: "INSPECTION_CASHOUT_LOCKED",
+        error: "Il cashout si sblocca quando l’auto viene venduta o quando il venditore salda la perizia.",
       });
     }
 
@@ -483,8 +501,8 @@ router.post("/inspection-reports/:reportId/cashout", async (req, res) => {
         cashout: report.cashout,
         message:
           report.cashout.status === "PAID"
-            ? "Cashout già richiesto per questo resoconto."
-            : "Cashout già presente per questo resoconto.",
+            ? "Cashout già richiesto per questo report."
+            : "Cashout già presente per questo report.",
       });
     }
 
@@ -523,7 +541,8 @@ router.post("/inspection-reports/:reportId/cashout", async (req, res) => {
       });
     }
 
-    const amountCents = INSPECTION_CASHOUT_AMOUNT_EUR * 100;
+    const amountEur = Math.max(0, Math.round(report.inspectionRequest.quotedPriceCents / 100)) || INSPECTION_CASHOUT_AMOUNT_EUR;
+    const amountCents = amountEur * 100;
 
     const stripeAccountId = currentUser.stripeAccountId;
 
@@ -550,7 +569,7 @@ router.post("/inspection-reports/:reportId/cashout", async (req, res) => {
       data: {
         reportId: report.id,
         inspectorUserId: currentUser.id,
-        amountEur: INSPECTION_CASHOUT_AMOUNT_EUR,
+        amountEur,
         currency: "eur",
         status: "PAID",
         stripeTransferId: transfer.id,
@@ -563,9 +582,9 @@ router.post("/inspection-reports/:reportId/cashout", async (req, res) => {
       ok: true,
       cashout,
       transferId: transfer.id,
-      amountEur: INSPECTION_CASHOUT_AMOUNT_EUR,
+      amountEur,
       message:
-        "La richiesta di cashout è partita, riceverai sul tuo conto i soldi 120 euro.",
+        `La richiesta di cashout è partita, riceverai sul tuo conto ${amountEur} euro.`,
     });
   } catch (e: any) {
     console.error("POST /stripe/inspection-reports/:reportId/cashout error:", e);
@@ -575,6 +594,80 @@ router.post("/inspection-reports/:reportId/cashout", async (req, res) => {
         e?.message ||
         "Errore richiesta cashout. Verifica che il saldo Stripe di Ascari sia disponibile.",
     });
+  }
+});
+
+// Pagamento della perizia da parte del venditore quando la vendita non si è conclusa.
+router.post("/inspection-requests/:requestId/checkout", async (req, res) => {
+  try {
+    const me = await requireMe(req);
+    const requestId = Number(req.params.requestId);
+    const inspection = await prisma.inspectionRequest.findFirst({
+      where: { id: requestId, sellerId: me.id, report: { isNot: null } },
+      include: { car: { select: { marketStatus: true } }, inspector: { include: { user: { select: { name: true, email: true } } } } },
+    });
+    if (!inspection) return res.status(404).json({ error: "Perizia non trovata o non pagabile." });
+    if (["SOLD_PENDING_REMOVAL", "REMOVED_AFTER_SALE"].includes(inspection.car.marketStatus)) {
+      return res.status(409).json({ error: "La vendita è stata completata; il costo della perizia è già gestito nella vendita." });
+    }
+    if (inspection.sellerPaymentStatus === "PAID") return res.json({ ok: true, paid: true });
+
+    if (inspection.sellerCheckoutSessionId) {
+      const current = await stripe.checkout.sessions.retrieve(inspection.sellerCheckoutSessionId);
+      if (current.status === "open" && current.url) return res.json({ url: current.url });
+    }
+
+    const amountCents = Math.max(50, Math.round(inspection.quotedPriceCents));
+    const session = await stripe.checkout.sessions.create({
+      mode: "payment",
+      customer_email: me.email,
+      line_items: [{
+        price_data: {
+          currency: "eur",
+          product_data: { name: `Saldo perizia veicolo #${inspection.carId}`, description: `${inspection.inspector.workshopName} · ${inspection.inspector.user.email}` },
+          unit_amount: amountCents,
+        },
+        quantity: 1,
+      }],
+      success_url: buildFrontendUrl("/history?inspection_payment=success&session_id={CHECKOUT_SESSION_ID}"),
+      cancel_url: buildFrontendUrl("/history?inspection_payment=cancelled"),
+      metadata: { ascariType: "INSPECTION_SELLER_DEBT", requestId: String(inspection.id), sellerId: me.id },
+    });
+
+    await prisma.inspectionRequest.update({
+      where: { id: inspection.id },
+      data: {
+        sellerPaymentStatus: "PENDING",
+        sellerCheckoutSessionId: session.id,
+        sellerPaymentDueAt: inspection.sellerPaymentDueAt ?? new Date(Date.now() + 3 * 24 * 60 * 60 * 1000),
+      },
+    });
+    return res.json({ url: session.url });
+  } catch (error: any) {
+    console.error("POST /stripe/inspection-requests/:requestId/checkout error:", error);
+    return res.status(error?.status || 500).json({ error: error?.message || "Errore creazione pagamento perizia." });
+  }
+});
+
+router.get("/inspection-payments/:sessionId", async (req, res) => {
+  try {
+    const me = await requireMe(req);
+    const session = await stripe.checkout.sessions.retrieve(String(req.params.sessionId));
+    if (session.metadata?.ascariType !== "INSPECTION_SELLER_DEBT" || session.metadata?.sellerId !== me.id) {
+      return res.status(403).json({ error: "Pagamento non accessibile." });
+    }
+    if (session.payment_status === "paid") {
+      const requestId = Number(session.metadata.requestId);
+      await prisma.inspectionRequest.updateMany({
+        where: { id: requestId, sellerId: me.id },
+        data: { sellerPaymentStatus: "PAID", sellerPaidAt: new Date(), sellerPaymentDueAt: null },
+      });
+      await prisma.user.update({ where: { id: me.id }, data: { accountStatus: "ACTIVE", paymentDueAt: null, accountStatusChangedAt: new Date() } });
+    }
+    return res.json({ paid: session.payment_status === "paid" });
+  } catch (error: any) {
+    console.error("GET /stripe/inspection-payments/:sessionId error:", error);
+    return res.status(error?.status || 500).json({ error: error?.message || "Errore verifica pagamento." });
   }
 });
 
@@ -635,7 +728,23 @@ router.post("/cars/:carId/configure", async (req, res) => {
       });
     }
 
-    const amounts = computeSalePaymentBreakdown(salePriceEur, !!car.isPeriziata);
+    const selectedInspection = await prisma.inspectionRequest.findFirst({
+      where: { carId, status: { not: "CANCELLED" } },
+      orderBy: [{ createdAt: "desc" }, { id: "desc" }],
+      select: { quotedPriceCents: true },
+    });
+    const inspectionFeeEur = selectedInspection
+      ? Math.round(selectedInspection.quotedPriceCents / 100)
+      : (car.isPeriziata ? (car.inspectionFeeEur ?? INSPECTION_CASHOUT_AMOUNT_EUR) : 0);
+    const amounts = computeSalePaymentBreakdown(salePriceEur, inspectionFeeEur);
+    const transportRequested = req.body?.transportRequested === true;
+    const transportSetting = transportRequested
+      ? await prisma.platformSetting.findUnique({ where: { key: "TRANSPORT_FEE_EUR" } })
+      : null;
+    const configuredTransportFee = Number(transportSetting?.value);
+    const transportFeeEur = transportRequested
+      ? (Number.isFinite(configuredTransportFee) && configuredTransportFee > 0 ? Math.round(configuredTransportFee) : 150)
+      : 0;
 
     const updatedCar = await prisma.car.update({
       where: { id: carId },
@@ -644,6 +753,8 @@ router.post("/cars/:carId/configure", async (req, res) => {
         salePriceEur: amounts.salePriceEur,
         ascariFeeEur: amounts.ascariFeeEur,
         inspectionFeeEur: amounts.inspectionFeeEur,
+        transportRequested,
+        transportFeeEur,
         sellerNetEur: amounts.sellerNetEur,
         paymentStatus: "CONFIGURED",
         paymentConfiguredAt: new Date(),
@@ -653,7 +764,7 @@ router.post("/cars/:carId/configure", async (req, res) => {
     return res.json({
       ok: true,
       car: updatedCar,
-      breakdown: amounts,
+      breakdown: { ...amounts, transportRequested, transportFeeEur, totalPayableEur: amounts.salePriceEur + transportFeeEur },
     });
   } catch (e: any) {
     console.error("POST /stripe/cars/:carId/configure error:", e);
@@ -685,6 +796,15 @@ router.post("/cars/:carId/create-payment-intent", async (req, res) => {
     if (!car) {
       return res.status(404).json({ error: "Auto non trovata" });
     }
+
+    const buyerDealerProfile = await prisma.dealerProfile.findUnique({
+      where: { userId: me.id },
+      select: { id: true },
+    });
+    const audienceMatches = buyerDealerProfile
+      ? car.audience === "DEALERS" || car.audience === "BOTH"
+      : car.audience === "PRIVATE" || car.audience === "BOTH";
+    if (!audienceMatches) return res.status(404).json({ error: "Auto non trovata" });
 
     if (car.ownerId === me.id) {
       return res.status(400).json({
@@ -737,9 +857,11 @@ router.post("/cars/:carId/create-payment-intent", async (req, res) => {
       });
     }
 
-    const amountCents = Math.round(car.salePriceEur * 100);
+    const transportFeeEur = car.transportRequested ? (car.transportFeeEur ?? 150) : 0;
+    const totalPayableEur = car.salePriceEur + transportFeeEur;
+    const amountCents = Math.round(totalPayableEur * 100);
     const applicationFeeCents = Math.round(
-      ((car.ascariFeeEur ?? 0) + (car.inspectionFeeEur ?? 0)) * 100
+      ((car.ascariFeeEur ?? 0) + (car.inspectionFeeEur ?? 0) + transportFeeEur) * 100
     );
 
     const alreadySucceeded = await prisma.payment.findFirst({
@@ -815,9 +937,10 @@ router.post("/cars/:carId/create-payment-intent", async (req, res) => {
         sellerId: car.ownerId,
         stripePaymentIntentId: paymentIntent.id,
         stripeClientSecret: paymentIntent.client_secret ?? null,
-        amountEur: car.salePriceEur,
+        amountEur: totalPayableEur,
         ascariFeeEur: car.ascariFeeEur,
         inspectionFeeEur: car.inspectionFeeEur ?? 0,
+        transportFeeEur,
         sellerNetEur: car.sellerNetEur,
         currency: "eur",
         status: (paymentIntent.status || "CREATED").toUpperCase(),

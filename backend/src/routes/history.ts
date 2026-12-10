@@ -259,7 +259,7 @@ async function buildHistoryPdfBuffer(history: any, userId: string): Promise<Buff
       addLongText(doc, "Opinione finale", inspection.finalOpinion);
     } else {
       addPdfSection(doc, "Esito perizia");
-      addPdfRow(doc, "Perizia", "Nessun resoconto perizia associato allo storico");
+      addPdfRow(doc, "Perizia", "Nessun report perizia associato allo storico");
     }
 
     doc.moveDown(1.5);
@@ -301,9 +301,30 @@ router.get("/", async (req, res) => {
       },
     });
 
+    const incomplete = await prisma.inspectionRequest.findMany({
+      where: {
+        sellerId: me.id,
+        report: { isNot: null },
+        sellerPaymentStatus: { not: "PAID" },
+        car: { marketStatus: { notIn: ["SOLD_PENDING_REMOVAL", "REMOVED_AFTER_SALE"] } },
+      },
+      include: {
+        car: { select: { id: true, make: true, model: true, year: true, coverUrl: true } },
+        inspector: { select: { workshopName: true, user: { select: { name: true, email: true } } } },
+      },
+      orderBy: { createdAt: "desc" },
+    });
+
     return res.json({
       ok: true,
       history: histories.map((h) => mapHistoryItem(h, me.id)),
+      incomplete: incomplete.map((request) => ({
+        id: request.id,
+        amountEur: Math.round(request.quotedPriceCents / 100),
+        status: request.sellerPaymentStatus,
+        car: request.car,
+        inspector: { name: request.inspector.user.name || request.inspector.workshopName, email: request.inspector.user.email },
+      })),
     });
   } catch (e: any) {
     console.error("GET /history error:", e);

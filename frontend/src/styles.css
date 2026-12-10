@@ -3879,6 +3879,10 @@ button.primary{
   background: #ef4444;
 }
 
+.explore-legend-dot.inspector{
+  background: #3b82f6;
+}
+
 .explore-popup-dealer{
   width: 100%;
   display: grid;
@@ -4576,6 +4580,15 @@ button.primary{
   margin-top: 22px;
 }
 
+.dealer-addon-shop { margin-top: 18px; }
+.dealer-addon-balance { display: flex; flex-direction: column; gap: 5px; padding: 14px; margin: 14px 0 18px; border: 1px solid var(--border); border-radius: 12px; background: rgba(255,255,255,.025); }
+.dealer-addon-balance span { color: var(--muted); font-size: .9rem; }
+.dealer-addon-grid { display: grid; grid-template-columns: repeat(auto-fit, minmax(210px, 1fr)); gap: 12px; }
+.dealer-addon-card { display: flex; flex-direction: column; gap: 14px; padding: 16px; border: 1px solid var(--border); border-radius: 14px; background: rgba(255,255,255,.02); }
+.dealer-addon-card > div { display: flex; flex-direction: column; gap: 6px; }
+.dealer-addon-card > div span { color: var(--muted); font-size: .88rem; }
+.dealer-addon-price { font-size: 1.35rem; }
+
 .dealer-device-list{
   display: grid;
   gap: 10px;
@@ -5155,4 +5168,483 @@ button.primary{
   position:relative;
   top:-90px;
   visibility:hidden;
+}
+
+/* ===== ASCARI 2026-09-29: ricerche Premium dealer ===== */
+.dealer-saved-search-panel {
+  margin-top: 16px;
+  padding: 18px;
+  border: 1px solid var(--border, rgba(148, 163, 184, 0.25));
+  border-radius: 18px;
+  background: var(--card, rgba(15, 23, 42, 0.55));
+}
+
+.dealer-saved-search-heading h3 {
+  margin: 8px 0 6px;
+}
+
+.dealer-saved-search-heading p {
+  margin: 0;
+  line-height: 1.55;
+}
+
+.dealer-saved-search-create {
+  display: grid;
+  grid-template-columns: minmax(220px, 1fr) minmax(240px, 1.35fr) auto;
+  gap: 12px;
+  align-items: center;
+  margin-top: 16px;
+}
+
+.dealer-saved-search-summary {
+  display: flex;
+  flex-direction: column;
+  gap: 4px;
+  min-width: 0;
+  font-size: 13px;
+}
+
+.dealer-saved-search-summary span {
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+  opacity: 0.78;
+}
+
+.dealer-saved-search-list {
+  display: grid;
+  gap: 10px;
+  margin-top: 16px;
+}
+
+.dealer-saved-search-item {
+  display: flex;
+  align-items: center;
+  gap: 10px;
+  padding: 10px;
+  border: 1px solid var(--border, rgba(148, 163, 184, 0.22));
+  border-radius: 14px;
+}
+
+.dealer-saved-search-open {
+  appearance: none;
+  border: 0;
+  background: transparent;
+  color: inherit;
+  cursor: pointer;
+  display: flex;
+  flex: 1;
+  min-width: 0;
+  flex-direction: column;
+  align-items: flex-start;
+  gap: 4px;
+  text-align: left;
+}
+
+.dealer-saved-search-open span {
+  font-size: 12px;
+  opacity: 0.75;
+}
+
+.dealer-saved-search-active {
+  display: flex;
+  justify-content: space-between;
+  align-items: center;
+  gap: 16px;
+  margin: 0 0 16px;
+  padding: 14px 16px;
+  border-radius: 14px;
+  border: 1px solid rgba(105, 210, 255, 0.35);
+  background: rgba(105, 210, 255, 0.1);
+}
+
+.dealer-saved-search-active > div {
+  display: flex;
+  flex-direction: column;
+  gap: 4px;
+}
+
+.dealer-saved-search-active span {
+  font-size: 13px;
+  opacity: 0.82;
+}
+
+.range-field select {
+  width: 100%;
+  min-height: 42px;
+  border-radius: 10px;
+  border: 1px solid var(--border, rgba(148, 163, 184, 0.3));
+  background: var(--input-bg, transparent);
+  color: inherit;
+  padding: 8px 10px;
+}
+
+/* ===== Limite 10 auto private ===== */
+.garage-title-row {
+  display: flex;
+  justify-content: space-between;
+  align-items: center;
+  gap: 16px;
+  flex-wrap: wrap;
+  margin-bottom: 1.5rem;
+}
+
+.garage-title-actions {
+  display: flex;
+  align-items: center;
+  gap: 10px;
+  flex-wrap: wrap;
+}
+
+.garage-car-limit-badge {
+  display: inline-flex;
+  align-items: center;
+  min-height: 38px;
+  padding: 7px 12px;
+  border-radius: 999px;
+  border: 1px solid rgba(105, 210, 255, 0.35);
+  background: rgba(105, 210, 255, 0.12);
+  font-size: 13px;
+  font-weight: 800;
+}
+
+.garage-car-limit-badge.limit {
+  border-color: rgba(251, 191, 36, 0.48);
+  background: rgba(251, 191, 36, 0.13);
+  color: #fde68a;
+}
+
+/* ===== Foto perizia su S3 ===== */
+.inspection-photo-section {
+  margin: 18px 0;
+  padding: 16px;
+  border: 1px solid var(--border, rgba(148, 163, 184, 0.25));
+  border-radius: 18px;
+}
+
+.inspection-photo-heading {
+  display: flex;
+  align-items: flex-start;
+  justify-content: space-between;
+  gap: 16px;
+  margin-bottom: 14px;
+}
+
+.inspection-photo-heading h3 {
+  margin: 0 0 6px;
+}
+
+.inspection-photo-heading p {
+  margin: 0;
+  max-width: 720px;
+  line-height: 1.5;
+}
+
+.inspection-photo-grid {
+  display: grid;
+  grid-template-columns: repeat(3, minmax(0, 1fr));
+  gap: 14px;
+}
+
+.inspection-photo-card {
+  min-width: 0;
+  display: flex;
+  flex-direction: column;
+  gap: 10px;
+  padding: 12px;
+  border-radius: 14px;
+  border: 1px solid var(--border, rgba(148, 163, 184, 0.22));
+  background: rgba(127, 127, 127, 0.04);
+}
+
+.inspection-photo-preview {
+  height: 150px;
+  display: flex;
+  align-items: center;
+  justify-content: center;
+  overflow: hidden;
+  border-radius: 11px;
+  background: rgba(127, 127, 127, 0.12);
+  color: var(--muted, #94a3b8);
+  font-size: 13px;
+}
+
+.inspection-photo-preview img {
+  width: 100%;
+  height: 100%;
+  object-fit: cover;
+}
+
+.inspection-photo-actions {
+  display: flex;
+  gap: 8px;
+  flex-wrap: wrap;
+}
+
+.inspection-photo-actions .btn {
+  flex: 1 1 auto;
+  text-align: center;
+}
+
+.inspection-photo-actions .disabled {
+  pointer-events: none;
+  opacity: 0.55;
+}
+
+@media (max-width: 900px) {
+  .dealer-saved-search-create {
+    grid-template-columns: 1fr;
+  }
+
+  .inspection-photo-grid {
+    grid-template-columns: repeat(2, minmax(0, 1fr));
+  }
+}
+
+@media (max-width: 600px) {
+  .dealer-saved-search-active,
+  .inspection-photo-heading {
+    align-items: stretch;
+    flex-direction: column;
+  }
+
+  .inspection-photo-grid {
+    grid-template-columns: 1fr;
+  }
+}
+
+/* Area trasportatore: calendario coerente con l'area periziatore */
+.transporter-workshop-page { padding-top: 18px; padding-bottom: 36px; }
+.transporter-workshop-profile { margin-top: 18px; }
+.transporter-workshop-profile .inspector-workshop-form-grid { grid-template-columns: repeat(2, minmax(0, 1fr)); }
+.transporter-workshop-calendar-card { margin-top: 22px; }
+.transporter-request-row { display: grid; grid-template-columns: 100px minmax(0, 1fr) auto; gap: 16px; align-items: center; }
+.transporter-request-image { width: 96px; height: 68px; object-fit: cover; border-radius: 10px; }
+.transporter-request-actions { display: grid; gap: 8px; min-width: 160px; }
+.transporter-document-form { display: grid; grid-template-columns: 2fr 1.2fr 1.5fr auto; gap: 12px; align-items: end; }
+.transporter-document-form label { display: grid; gap: 7px; min-width: 0; }
+.transporter-document-form .input { width: 100%; }
+.transporter-documents-list { display: grid; gap: 10px; }
+.transporter-document-item { display: flex; align-items: center; justify-content: space-between; gap: 14px; }
+@media (max-width: 900px) {
+  .transporter-document-form { grid-template-columns: repeat(2, minmax(0,1fr)); }
+  .transporter-request-row { grid-template-columns: 90px minmax(0, 1fr); }
+  .transporter-request-image { width: 86px; }
+  .transporter-request-actions { grid-column: 1 / -1; display: flex; flex-wrap: wrap; }
+}
+@media (max-width: 600px) {
+  .transporter-workshop-profile .inspector-workshop-form-grid, .transporter-document-form { grid-template-columns: 1fr; }
+  .transporter-request-row { grid-template-columns: 1fr; }
+  .transporter-request-actions { grid-column: auto; }
+  .transporter-document-item { flex-direction: column; align-items: flex-start; }
+}
+
+/* =====================
+   ASCARI - Chat: solo lo storico dei messaggi è scrollabile
+===================== */
+.ascari-chat-messages {
+  min-height: 0;
+  overscroll-behavior: contain;
+  overflow-anchor: none;
+  scrollbar-gutter: stable;
+}
+
+/* =====================
+   ASCARI - My Garage: azioni delle card
+===================== */
+.garage-car-card .card-body { gap: 2px; }
+.garage-owner-actions,
+.garage-liked-actions {
+  display: flex;
+  align-items: center;
+  flex-wrap: wrap;
+  gap: 10px;
+  margin-top: auto;
+  padding-top: 18px;
+}
+.garage-owner-actions .btn,
+.garage-liked-actions .btn {
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  gap: 7px;
+  min-height: 42px;
+  height: auto;
+  padding: 10px 14px;
+  border-radius: 12px;
+  text-decoration: none;
+  text-align: center;
+  line-height: 1.35;
+  white-space: normal;
+  transition: filter .18s ease, transform .18s ease, border-color .18s ease;
+}
+.garage-owner-actions .btn:hover:not(:disabled),
+.garage-liked-actions .btn:hover:not(:disabled) {
+  filter: brightness(1.08);
+  transform: translateY(-1px);
+}
+.garage-action-primary { flex: 1 1 160px; }
+.garage-action-primary span { font-size: 16px; line-height: 1; }
+.garage-owner-actions .like-button,
+.garage-liked-actions .like-button {
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  flex: 0 0 44px;
+  width: 44px;
+  height: 44px;
+  min-width: 44px;
+  padding: 0;
+  border: 1px solid var(--panel-strong);
+  border-radius: 13px;
+  background: var(--panel);
+  color: var(--text);
+  box-shadow: none;
+}
+.garage-owner-actions .like-button:disabled { opacity: 1; }
+.garage-liked-actions .like-button:hover:not(:disabled) { background: var(--panel-hover); }
+.like-button { transition: transform .2s ease; }
+.like-anim { transform: scale(1.15); }
+@media (max-width: 560px) {
+  .garage-owner-actions .btn,
+  .garage-liked-actions .btn { flex: 1 1 145px; min-width: 0; }
+  .garage-owner-actions .like-button,
+  .garage-liked-actions .like-button { flex: 0 0 44px; width: 44px; }
+}
+
+/* =====================
+   ASCARI - Archivio perizie: pulsanti distanziati e responsive
+===================== */
+.inspection-archive-card .card-body { min-width: 0; }
+.inspection-report-actions {
+  display: grid;
+  grid-template-columns: repeat(2, minmax(0, 1fr));
+  align-items: stretch;
+  gap: 10px;
+  margin-top: auto;
+  padding-top: 18px;
+}
+.inspection-report-actions .btn {
+  width: 100%;
+  min-width: 0;
+  min-height: 44px;
+  height: auto;
+  padding: 10px 8px;
+  line-height: 1.35;
+  white-space: normal;
+  overflow-wrap: anywhere;
+  text-align: center;
+  border-radius: 12px;
+}
+.inspection-report-actions .btn:hover:not(:disabled) { filter: brightness(1.07); }
+.inspection-report-actions .btn.danger {
+  background: rgba(239, 68, 68, .12);
+  border: 1px solid rgba(239, 68, 68, .35);
+  color: #fda4af;
+  box-shadow: none;
+}
+.inspection-report-actions .btn:focus-visible,
+.garage-owner-actions a:focus-visible,
+.garage-liked-actions a:focus-visible,
+.garage-liked-actions button:focus-visible {
+  outline: 2px solid var(--brand);
+  outline-offset: 3px;
+}
+@media (max-width: 360px) {
+  .inspection-report-actions { grid-template-columns: 1fr; }
+}
+@media (prefers-reduced-motion: reduce) {
+  .garage-owner-actions .btn,
+  .garage-liked-actions .btn,
+  .like-button { transition: none; }
+}
+/* Calcolatore ARVE concessionari e scheda di stampa */
+.dealer-arve-result-heading,
+.dealer-arve-metrics,
+.dealer-arve-actions {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 16px;
+  flex-wrap: wrap;
+}
+
+.dealer-arve-result-heading h2 { margin: 6px 0 0; }
+.dealer-arve-price { color: var(--accent); font-size: clamp(1.7rem, 4vw, 2.5rem); }
+.dealer-arve-metrics { justify-content: flex-start; color: var(--muted); }
+.dealer-arve-actions { justify-content: flex-end; margin-top: 18px; }
+.arve-print-summary { display: none; }
+
+@media print {
+  @page { size: A4; margin: 14mm; }
+  body * { visibility: hidden !important; }
+  .arve-print-summary,
+  .arve-print-summary * { visibility: visible !important; }
+  .arve-print-summary {
+    display: block !important;
+    position: absolute;
+    inset: 0;
+    width: 100%;
+    color: #17202a !important;
+    background: #fff !important;
+    font: 10.5pt/1.45 Arial, sans-serif;
+  }
+  .arve-print-dealer-header { display: flex; align-items: center; gap: 18px; padding-bottom: 14px; border-bottom: 2px solid #24c58a; }
+  .arve-print-dealer-header img { width: 86px; height: 68px; object-fit: contain; }
+  .arve-print-dealer-header h1 { margin: 0 0 4px; font-size: 17pt; }
+  .arve-print-dealer-header p { margin: 2px 0; }
+  .arve-print-summary > h2 { margin: 20px 0 10px; }
+  .arve-print-car-details { display: grid; grid-template-columns: 1fr 1fr; gap: 0 16px; }
+  .arve-print-car-details p { margin: 5px 0; }
+  .arve-print-photos { display: grid; grid-template-columns: repeat(3, 1fr); gap: 8px; margin: 14px 0; }
+  .arve-print-photos img { width: 100%; height: 125px; object-fit: cover; border-radius: 5px; }
+  .arve-print-price { display: grid; gap: 4px; padding: 14px; border: 1px solid #24c58a; border-radius: 8px; background: #f1fbf6 !important; }
+  .arve-print-price strong { font-size: 23pt; }
+  .arve-print-note { margin-top: 12px; }
+  .arve-print-footer { display: flex; align-items: center; gap: 8px; margin-top: 24px; padding-top: 10px; border-top: 1px solid #d8dee5; font-size: 9pt; }
+  .arve-print-footer img { width: 26px; height: 26px; object-fit: contain; }
+}
+
+/* Prenotazione e report perizia */
+#calendario, #dati-officina { scroll-margin-top: 5rem; }
+.inspection-price-form, .inspection-file-picker, .inspection-quote-card {
+  display: grid;
+  gap: .65rem;
+  min-width: 0;
+}
+.inspection-price-form, .inspection-quote-grid { margin-top: 1rem; }
+.inspection-price-form label, .inspection-booking-fields label {
+  display: grid;
+  gap: .35rem;
+  min-width: 0;
+}
+.inspection-quote-actions, .inspector-workshop-actions { display: flex; flex-wrap: wrap; gap: .65rem; }
+.inspection-booking-content { max-height: min(62vh, 38rem); overflow: auto; padding: .2rem; }
+.inspection-booking-fields, .inspection-quote-grid {
+  display: grid;
+  gap: .75rem;
+  grid-template-columns: repeat(auto-fit, minmax(min(100%, 12rem), 1fr));
+}
+.inspection-booking-fields { grid-template-columns: repeat(3, minmax(0, 1fr)); }
+.inspection-booking-fields .btn { grid-column: 1 / -1; }
+.inspection-quote-card, .inspection-request-row {
+  padding: .85rem;
+  border: 1px solid var(--border);
+  border-radius: 12px;
+}
+.inspection-quote-card { grid-template-rows: auto auto auto 1fr auto; }
+.inspection-quote-card b { font-size: 1.35rem; }
+.inspection-price-description { white-space: pre-wrap; overflow-wrap: anywhere; margin: .25rem 0; }
+.inspection-booked-price { margin-top: .5rem; }
+.inspection-request-row { display: flex; align-items: center; justify-content: space-between; flex-wrap: wrap; gap: .85rem; }
+.inspection-request-row .inspection-request-card { flex: 1 1 14rem; }
+.inspection-file-name { overflow-wrap: anywhere; }
+.inspection-file-label { position: relative; }
+.inspection-file-label input { position: absolute; inset: 0; width: 100%; height: 100%; opacity: 0; cursor: pointer; }
+.inspection-file-label:focus-within { outline: 2px solid currentColor; }
+.inspection-booking-content [role="alert"], .inspection-price-form [role="alert"] { color: var(--danger); }
+@media (max-width: 520px) {
+  .inspection-booking-fields { grid-template-columns: 1fr 1fr; }
+  .inspection-booking-fields label:first-child { grid-column: 1 / -1; }
+  .inspection-request-row .inspection-file-picker { width: 100%; }
 }

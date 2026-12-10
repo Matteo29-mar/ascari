@@ -4,7 +4,7 @@ import crypto from "crypto";
 import { PutObjectCommand, S3Client } from "@aws-sdk/client-s3";
 import { prisma } from "../prisma";
 import { getAuth } from "@clerk/express";
-import { InspectionStatus, MatchType } from "@prisma/client";
+import inspectionsRouter from "./inspections";
 import { geocodeAddress } from "../lib/geocode";
 
 const router = Router();
@@ -84,98 +84,6 @@ async function ensureUser(clerkId: string, email?: string, name?: string) {
   });
 }
 
-function normCity(v?: string | null) {
-  return (v ?? "").trim().toLowerCase();
-}
-
-function haversineKm(lat1: number, lon1: number, lat2: number, lon2: number) {
-  const toRad = (d: number) => (d * Math.PI) / 180;
-  const R = 6371;
-  const dLat = toRad(lat2 - lat1);
-  const dLon = toRad(lon2 - lon1);
-  const a =
-    Math.sin(dLat / 2) ** 2 +
-    Math.cos(toRad(lat1)) *
-      Math.cos(toRad(lat2)) *
-      Math.sin(dLon / 2) ** 2;
-  const c = 2 * Math.atan2(Math.sqrt(a), Math.sqrt(1 - a));
-  return R * c;
-}
-
-function sameDay(a: Date, b: Date) {
-  return (
-    a.getFullYear() === b.getFullYear() &&
-    a.getMonth() === b.getMonth() &&
-    a.getDate() === b.getDate()
-  );
-}
-
-function minutesBetween(start: Date, end: Date) {
-  return Math.floor((end.getTime() - start.getTime()) / 60000);
-}
-
-function absMs(a: Date, b: Date) {
-  return Math.abs(a.getTime() - b.getTime());
-}
-
-function hhmmToMinutes(hhmm: string) {
-  const [h, m] = hhmm.split(":").map(Number);
-  return h * 60 + m;
-}
-
-function getRomeDateParts(date: Date) {
-  const formatter = new Intl.DateTimeFormat("en-CA", {
-    timeZone: "Europe/Rome",
-    year: "numeric",
-    month: "2-digit",
-    day: "2-digit",
-    hour: "2-digit",
-    minute: "2-digit",
-    hourCycle: "h23",
-  });
-
-  const parts = formatter.formatToParts(date);
-  const map: Record<string, string> = {};
-
-  for (const p of parts) {
-    if (p.type !== "literal") {
-      map[p.type] = p.value;
-    }
-  }
-
-  return {
-    date: `${map.year}-${map.month}-${map.day}`,
-    hour: Number(map.hour),
-    minute: Number(map.minute),
-    minutesOfDay: Number(map.hour) * 60 + Number(map.minute),
-  };
-}
-
-function slotMatchesRequestedLocalTime(
-  slotStartAt: Date,
-  slotEndAt: Date,
-  requestedDate: string,
-  requestedStartMin: number,
-  requestedEndMin: number
-) {
-  const start = getRomeDateParts(slotStartAt);
-  const end = getRomeDateParts(slotEndAt);
-
-  if (start.date !== requestedDate || end.date !== requestedDate) {
-    return false;
-  }
-
-  return (
-    start.minutesOfDay <= requestedStartMin &&
-    end.minutesOfDay >= requestedEndMin
-  );
-}
-
-function slotIsSameDayLocal(slotStartAt: Date, requestedDate: string) {
-  const start = getRomeDateParts(slotStartAt);
-  return start.date === requestedDate;
-}
-
 function formatDateTimeRome(date: Date) {
   return new Intl.DateTimeFormat("it-IT", {
     timeZone: "Europe/Rome",
@@ -240,6 +148,20 @@ router.get("/me", async (req, res) => {
   } catch (e) {
     console.error(e);
     return res.status(500).json({ error: "Errore server" });
+  }
+});
+
+// Restituisce esclusivamente punti anonimi, senza nomi, indirizzi o link.
+router.get("/map", async (_req, res) => {
+  try {
+    const profiles = await prisma.inspectorProfile.findMany({
+      where: { latitude: { not: null }, longitude: { not: null } },
+      select: { latitude: true, longitude: true },
+    });
+    return res.json({ items: profiles.filter((p) => p.latitude != null && p.longitude != null) });
+  } catch (error) {
+    console.error("GET /api/inspector/map error:", error);
+    return res.status(500).json({ error: "Impossibile caricare i punti dei periziatori." });
   }
 });
 
@@ -385,16 +307,16 @@ router.put("/me", async (req, res) => {
     let nextLatitude = existing.latitude;
     let nextLongitude = existing.longitude;
 
-    if (addressChanged || cityChanged) {
+    if (addressChanged || cityChanged || existing.latitude == null || existing.longitude == null) {
       const geocoded = await geocodeWorkshopIfPossible(
         nextWorkshopAddress ?? null,
         nextCity ?? null
       );
 
-      if (geocoded) {
-        nextLatitude = geocoded.latitude;
-        nextLongitude = geocoded.longitude;
-      }
+      // Salva comunque il testo dell'indirizzo se la geocodifica non riesce;
+      // azzera le coordinate per non mostrare sulla mappa una posizione vecchia.
+      nextLatitude = geocoded?.latitude ?? null;
+      nextLongitude = geocoded?.longitude ?? null;
     } else {
       if (typeof latitude === "number") nextLatitude = latitude;
       if (typeof longitude === "number") nextLongitude = longitude;
@@ -429,6 +351,31 @@ router.put("/me", async (req, res) => {
   } catch (e) {
     console.error(e);
     return res.status(500).json({ error: "Errore server" });
+  }
+});
+
+router.put("/me/price", async (req, res) => {
+  try {
+    const { userId: clerkId } = getAuth(req);
+    if (!clerkId) return res.status(401).json({ error: "Non autenticato" });
+    const { inspectionPriceCents, priceDescription } = req.body ?? {};
+    const description = text(priceDescription);
+    if (!Number.isInteger(inspectionPriceCents) || inspectionPriceCents <= 0 || inspectionPriceCents > 2147483647) {
+      return res.status(400).json({ error: "Inserisci un prezzo valido maggiore di zero." });
+    }
+    if (!description || description.length > 2000) {
+      return res.status(400).json({ error: "Descrivi cosa comprende la perizia in massimo 2000 caratteri." });
+    }
+
+    const updated = await prisma.inspectorProfile.updateMany({
+      where: { user: { clerkId } },
+      data: { inspectionPriceCents, priceDescription: description },
+    });
+    if (!updated.count) return res.status(403).json({ error: "Profilo periziatore richiesto." });
+    return res.json({ inspectionPriceCents, priceDescription: description });
+  } catch (e) {
+    console.error(e);
+    return res.status(500).json({ error: "Impossibile salvare la tariffa." });
   }
 });
 
@@ -633,7 +580,8 @@ router.delete("/slots/:id", async (req, res) => {
       return res.status(409).json({ error: "Una fascia occupata da una perizia non può essere rimossa dal calendario." });
     }
 
-    await prisma.inspectorSlot.delete({ where: { id: slotId } });
+    const removed = await prisma.inspectorSlot.deleteMany({ where: { id: slotId, inspectorId: profile.id, isAvailable: true } });
+    if (!removed.count) return res.status(409).json({ error: "La fascia è già stata prenotata." });
     return res.json({ ok: true });
   } catch (e) {
     console.error(e);
@@ -641,576 +589,7 @@ router.delete("/slots/:id", async (req, res) => {
   }
 });
 
-/* ============================================================
-   INSPECTIONS (MATCH) - VENDITORE -> CONTATTA PERIZIATORE
-   Base path: /api/inspector/inspections/...
-   ============================================================ */
-
-/**
- * POST /api/inspector/inspections/request
- *
- * Body:
- * - carId: number
- * - requestedDate: "YYYY-MM-DD"
- * - startTime: "HH:MM"
- * - endTime: "HH:MM"
- * - expandedRadiusKm?: number
- * - suggestedSlotId?: number
- */
-router.post("/inspections/request", async (req, res) => {
-  try {
-    const { userId: clerkId } = getAuth(req);
-    if (!clerkId) {
-      return res.status(401).json({ ok: false, error: "Non autenticato" });
-    }
-
-    const {
-      carId,
-      requestedDate,
-      startTime,
-      endTime,
-      expandedRadiusKm,
-      suggestedSlotId,
-    } = req.body ?? {};
-
-    const carIdNum = Number(carId);
-    const suggestedSlotIdNum =
-      suggestedSlotId != null ? Number(suggestedSlotId) : null;
-    const expandedRadiusKmNum =
-      expandedRadiusKm != null ? Number(expandedRadiusKm) : null;
-
-    if (!carIdNum || !requestedDate || !startTime || !endTime) {
-      return res.status(400).json({
-        ok: false,
-        error: "Dati mancanti (carId, requestedDate, startTime, endTime)",
-      });
-    }
-
-    const foundSellerUser = await prisma.user.findUnique({
-      where: { clerkId },
-    });
-
-    if (!foundSellerUser) {
-      return res.status(400).json({
-        ok: false,
-        error: "Utente non presente nel DB",
-      });
-    }
-
-    const sellerUser = foundSellerUser;
-
-    const foundCar = await prisma.car.findUnique({
-      where: { id: carIdNum },
-      include: { owner: true },
-    });
-
-    if (!foundCar) {
-      return res.status(404).json({
-        ok: false,
-        error: "Auto non trovata",
-      });
-    }
-
-    const car = foundCar;
-    const carLatitude = car.latitude;
-    const carLongitude = car.longitude;
-    const carHasGeo = carLatitude != null && carLongitude != null;
-    const carCityNorm = normCity(car.city);
-    const rawCarCity = (car.city ?? "").trim();
-
-    if (car.ownerId !== sellerUser.id) {
-      return res.status(403).json({
-        ok: false,
-        error: "Non sei il proprietario di quest'auto",
-      });
-    }
-
-    if (car.isPeriziata) {
-      return res.status(400).json({
-        ok: false,
-        error: "Auto già periziata",
-      });
-    }
-
-    const requestedStartMin = hhmmToMinutes(startTime);
-    const requestedEndMin = hhmmToMinutes(endTime);
-
-    if (
-      !/^\d{4}-\d{2}-\d{2}$/.test(requestedDate) ||
-      !/^\d{2}:\d{2}$/.test(startTime) ||
-      !/^\d{2}:\d{2}$/.test(endTime) ||
-      requestedStartMin < 0 ||
-      requestedEndMin > 24 * 60 ||
-      requestedEndMin <= requestedStartMin
-    ) {
-      return res.status(400).json({
-        ok: false,
-        error: "Data/ora non valida",
-      });
-    }
-
-    const requestedDurationMin = requestedEndMin - requestedStartMin;
-
-    async function createInspectionFromSlot(
-      slotId: number,
-      matchType: MatchType,
-      explicitAppointmentStartAt?: Date,
-      explicitAppointmentEndAt?: Date
-    ) {
-      return prisma.$transaction(async (tx) => {
-        const slotNow = await tx.inspectorSlot.findUnique({
-          where: { id: slotId },
-          include: { inspector: true },
-        });
-
-        if (!slotNow || !slotNow.isAvailable) {
-          throw new Error("Slot non più disponibile");
-        }
-
-        const slotLocalStart = getRomeDateParts(slotNow.startAt);
-        const appointmentStartAt = explicitAppointmentStartAt ?? new Date(
-          slotNow.startAt.getTime() + (requestedStartMin - slotLocalStart.minutesOfDay) * 60000
-        );
-        const appointmentEndAt = explicitAppointmentEndAt ?? new Date(
-          appointmentStartAt.getTime() + requestedDurationMin * 60000
-        );
-
-        if (appointmentStartAt < slotNow.startAt || appointmentEndAt > slotNow.endAt || appointmentEndAt <= appointmentStartAt) {
-          throw new Error("L'orario richiesto non è più contenuto nella disponibilità del periziatore");
-        }
-
-        // Lo slot originale diventa esattamente la fascia occupata dalla perizia.
-        // Le porzioni libere prima/dopo vengono ricreate come nuovi slot disponibili.
-        const originalStart = slotNow.startAt;
-        const originalEnd = slotNow.endAt;
-
-        const claimed = await tx.inspectorSlot.updateMany({
-          where: { id: slotNow.id, isAvailable: true },
-          data: {
-            startAt: appointmentStartAt,
-            endAt: appointmentEndAt,
-            isAvailable: false,
-          },
-        });
-
-        if (claimed.count !== 1) {
-          throw new Error("Slot non più disponibile");
-        }
-
-        if (originalStart < appointmentStartAt) {
-          await tx.inspectorSlot.create({
-            data: {
-              inspectorId: slotNow.inspectorId,
-              startAt: originalStart,
-              endAt: appointmentStartAt,
-              isAvailable: true,
-            },
-          });
-        }
-
-        if (appointmentEndAt < originalEnd) {
-          await tx.inspectorSlot.create({
-            data: {
-              inspectorId: slotNow.inspectorId,
-              startAt: appointmentEndAt,
-              endAt: originalEnd,
-              isAvailable: true,
-            },
-          });
-        }
-
-        const request = await tx.inspectionRequest.create({
-          data: {
-            carId: car.id,
-            sellerId: sellerUser.id,
-            inspectorId: slotNow.inspectorId,
-            inspectorSlotId: slotNow.id,
-            startAt: appointmentStartAt,
-            endAt: appointmentEndAt,
-            status: InspectionStatus.ASSIGNED,
-            matchType,
-            notes: null,
-          },
-          include: {
-            car: {
-              select: {
-                id: true,
-                title: true,
-                make: true,
-                model: true,
-                year: true,
-                city: true,
-              },
-            },
-            seller: {
-              select: {
-                id: true,
-                name: true,
-                email: true,
-                clerkId: true,
-              },
-            },
-            inspector: {
-              select: {
-                id: true,
-                workshopName: true,
-                workshopAddress: true,
-                logoUrl: true,
-                email: true,
-                phone: true,
-                city: true,
-                radiusKm: true,
-              },
-            },
-            inspectorSlot: true,
-          },
-        });
-
-        return request;
-      });
-    }
-
-    function isWithinInspectorCoverage(profile: {
-      latitude: number | null;
-      longitude: number | null;
-      radiusKm: number | null;
-    }) {
-      if (!carHasGeo) return true;
-      if (profile.latitude == null || profile.longitude == null) return true;
-
-      const d = haversineKm(
-        carLatitude as number,
-        carLongitude as number,
-        profile.latitude,
-        profile.longitude
-      );
-
-      return d <= (profile.radiusKm ?? 70);
-    }
-
-    if (suggestedSlotIdNum) {
-      const slot = await prisma.inspectorSlot.findUnique({
-        where: { id: suggestedSlotIdNum },
-        include: {
-          inspector: true,
-        },
-      });
-
-      if (!slot || !slot.isAvailable) {
-        return res.json({
-          ok: true,
-          match: false,
-          step: "NO_MATCH",
-          message:
-            "Lo slot proposto non è più disponibile. Riprova una nuova ricerca.",
-        });
-      }
-
-      if (!slotIsSameDayLocal(slot.startAt, requestedDate)) {
-        return res.json({
-          ok: true,
-          match: false,
-          step: "NO_MATCH",
-          message:
-            "Lo slot proposto non appartiene più al giorno richiesto. Riprova.",
-        });
-      }
-
-      const slotDurationMin = minutesBetween(slot.startAt, slot.endAt);
-      if (slotDurationMin < requestedDurationMin) {
-        return res.json({
-          ok: true,
-          match: false,
-          step: "NO_MATCH",
-          message:
-            "Lo slot proposto non ha più durata sufficiente. Riprova una nuova ricerca.",
-        });
-      }
-
-      if (carCityNorm && normCity(slot.inspector.city) !== carCityNorm) {
-        return res.json({
-          ok: true,
-          match: false,
-          step: "NO_MATCH",
-          message:
-            "La proposta non appartiene più alla città richiesta. Riprova.",
-        });
-      }
-
-      if (!isWithinInspectorCoverage(slot.inspector)) {
-        return res.json({
-          ok: true,
-          match: false,
-          step: "NO_MATCH",
-          message:
-            "La proposta non è più compatibile con il raggio del periziatore.",
-        });
-      }
-
-      const suggestionStart = slot.startAt;
-      const suggestionEnd = new Date(suggestionStart.getTime() + requestedDurationMin * 60000);
-      const created = await createInspectionFromSlot(
-        suggestedSlotIdNum,
-        MatchType.FLEXIBLE_TIME,
-        suggestionStart,
-        suggestionEnd
-      );
-
-      return res.json({
-        ok: true,
-        match: true,
-        step: "ACCEPTED_SUGGESTION",
-        request: created,
-        inspector: created.inspector,
-      });
-    }
-
-    const perfectCandidates = await prisma.inspectorProfile.findMany({
-      where: carCityNorm
-        ? {
-            city: {
-              equals: rawCarCity,
-              mode: "insensitive",
-            },
-          }
-        : {},
-      include: {
-        slots: {
-          where: {
-            isAvailable: true,
-          },
-          orderBy: { startAt: "asc" },
-          take: 100,
-        },
-      },
-      take: 200,
-    });
-
-    const perfectFiltered = perfectCandidates.filter(isWithinInspectorCoverage);
-
-    let matchedPerfectSlotId: number | null = null;
-
-    for (const inspector of perfectFiltered) {
-      const slot = (inspector.slots ?? []).find((s) =>
-        slotMatchesRequestedLocalTime(
-          s.startAt,
-          s.endAt,
-          requestedDate,
-          requestedStartMin,
-          requestedEndMin
-        )
-      );
-
-      if (slot) {
-        matchedPerfectSlotId = slot.id;
-        break;
-      }
-    }
-
-    if (matchedPerfectSlotId != null) {
-      const created = await createInspectionFromSlot(
-        matchedPerfectSlotId,
-        MatchType.PERFECT
-      );
-
-      return res.json({
-        ok: true,
-        match: true,
-        step: "PERFECT_MATCH",
-        request: created,
-        inspector: created.inspector,
-      });
-    }
-
-    const sameCityProfiles = await prisma.inspectorProfile.findMany({
-      where: carCityNorm
-        ? {
-            city: {
-              equals: rawCarCity,
-              mode: "insensitive",
-            },
-          }
-        : {},
-      include: {
-        slots: {
-          where: {
-            isAvailable: true,
-          },
-          orderBy: { startAt: "asc" },
-          take: 100,
-        },
-      },
-      take: 200,
-    });
-
-    const sameCityFiltered = sameCityProfiles.filter(isWithinInspectorCoverage);
-
-    let bestSuggestion:
-      | {
-          slotId: number;
-          inspectorId: string;
-          inspectorName: string;
-          inspectorCity: string | null;
-          startAt: Date;
-          endAt: Date;
-          deltaMs: number;
-        }
-      | null = null;
-
-    for (const inspector of sameCityFiltered) {
-      for (const slot of inspector.slots ?? []) {
-        if (!slotIsSameDayLocal(slot.startAt, requestedDate)) continue;
-
-        const slotDurationMin = minutesBetween(slot.startAt, slot.endAt);
-        if (slotDurationMin < requestedDurationMin) continue;
-
-        const slotLocal = getRomeDateParts(slot.startAt);
-        const delta = Math.abs(slotLocal.minutesOfDay - requestedStartMin) * 60000;
-
-        if (!bestSuggestion || delta < bestSuggestion.deltaMs) {
-          bestSuggestion = {
-            slotId: slot.id,
-            inspectorId: inspector.id,
-            inspectorName: inspector.workshopName,
-            inspectorCity: inspector.city ?? null,
-            startAt: slot.startAt,
-            endAt: new Date(slot.startAt.getTime() + requestedDurationMin * 60000),
-            deltaMs: delta,
-          };
-        }
-      }
-    }
-
-    if (bestSuggestion) {
-      return res.json({
-        ok: true,
-        match: false,
-        step: "CITY_OTHER_TIME",
-        message:
-          "Nessun periziatore disponibile all’orario richiesto, ma ne abbiamo trovato uno nella tua città in un altro orario.",
-        suggestion: {
-          slotId: bestSuggestion.slotId,
-          inspectorId: bestSuggestion.inspectorId,
-          inspectorName: bestSuggestion.inspectorName,
-          inspectorCity: bestSuggestion.inspectorCity,
-          startAt: bestSuggestion.startAt,
-          endAt: bestSuggestion.endAt,
-        },
-      });
-    }
-
-    if (expandedRadiusKmNum == null || Number.isNaN(expandedRadiusKmNum)) {
-      return res.json({
-        ok: true,
-        match: false,
-        step: "ASK_EXPAND_RADIUS",
-        message:
-          "Nessun periziatore disponibile nella tua città. Prova ad allargare il raggio di ricerca.",
-      });
-    }
-
-    if (!carHasGeo) {
-      return res.json({
-        ok: true,
-        match: false,
-        step: "NO_MATCH",
-        message:
-          "L’auto non ha coordinate geografiche. Non è possibile cercare nel raggio. Prova un’altra data.",
-      });
-    }
-
-    const allProfiles = await prisma.inspectorProfile.findMany({
-      include: {
-        slots: {
-          where: {
-            isAvailable: true,
-          },
-          orderBy: { startAt: "asc" },
-          take: 100,
-        },
-      },
-      take: 500,
-    });
-
-    const radiusMatches = allProfiles
-      .map((profile) => {
-        if (profile.latitude == null || profile.longitude == null) {
-          return null;
-        }
-
-        const distanceKm = haversineKm(
-          carLatitude as number,
-          carLongitude as number,
-          profile.latitude,
-          profile.longitude
-        );
-
-        if (distanceKm > expandedRadiusKmNum) return null;
-        if (distanceKm > (profile.radiusKm ?? 70)) return null;
-
-        const slot = (profile.slots ?? []).find((s) =>
-          slotMatchesRequestedLocalTime(
-            s.startAt,
-            s.endAt,
-            requestedDate,
-            requestedStartMin,
-            requestedEndMin
-          )
-        );
-
-        if (!slot) return null;
-
-        return {
-          inspector: profile,
-          slot,
-          distanceKm,
-        };
-      })
-      .filter(
-        (
-          item
-        ): item is {
-          inspector: (typeof allProfiles)[number];
-          slot: (typeof allProfiles)[number]["slots"][number];
-          distanceKm: number;
-        } => item !== null
-      )
-      .sort((a, b) => a.distanceKm - b.distanceKm);
-
-    const radiusMatch = radiusMatches[0];
-
-    if (radiusMatch) {
-      const created = await createInspectionFromSlot(
-        radiusMatch.slot.id,
-        MatchType.RADIUS
-      );
-
-      return res.json({
-        ok: true,
-        match: true,
-        step: "RADIUS_MATCH",
-        request: created,
-        inspector: created.inspector,
-        radiusUsedKm: expandedRadiusKmNum,
-        distanceKm: radiusMatch.distanceKm,
-      });
-    }
-
-    return res.json({
-      ok: true,
-      match: false,
-      step: "NO_MATCH",
-      message:
-        "Nessun periziatore disponibile nemmeno allargando il raggio. Prova una nuova data o un altro orario.",
-    });
-  } catch (e: any) {
-    console.error(e);
-    return res.status(500).json({
-      ok: false,
-      error: e?.message ?? "Errore server",
-    });
-  }
-});
+router.use("/inspections", inspectionsRouter);
 
 /**
  * GET /api/inspector/inspections/received
@@ -1319,6 +698,11 @@ router.post("/inspections/:id/confirm", async (req, res) => {
       return res.status(403).json({ error: "Non autorizzato su questa perizia" });
     }
 
+    if (ir.status === "CONFIRMED") {
+      const chat = await prisma.chat.findUnique({ where: { inspectionRequestId: inspectionId }, select: { id: true } });
+      return res.json({ ok: true, request: ir, chatId: chat?.id ?? null });
+    }
+
     if (ir.status === "CANCELLED") {
       return res.status(400).json({ error: "Perizia cancellata" });
     }
@@ -1327,10 +711,12 @@ router.post("/inspections/:id/confirm", async (req, res) => {
     }
 
     const out = await prisma.$transaction(async (tx) => {
-      const updated = await tx.inspectionRequest.update({
-        where: { id: inspectionId },
+      const changed = await tx.inspectionRequest.updateMany({
+        where: { id: inspectionId, inspectorId: myProfile.id, status: { in: ["ASSIGNED", "PENDING", "SEEN"] } },
         data: { status: "CONFIRMED" },
       });
+      if (!changed.count) throw Object.assign(new Error("Lo stato della perizia è cambiato. Aggiorna la pagina."), { status: 409 });
+      const updated = await tx.inspectionRequest.findUniqueOrThrow({ where: { id: inspectionId } });
 
       let chat = await tx.chat.findUnique({
         where: { inspectionRequestId: inspectionId },
@@ -1373,6 +759,7 @@ router.post("/inspections/:id/confirm", async (req, res) => {
         `La sua richiesta di perizia è stata accettata ✅\n` +
         `Giorno/ora: ${startTxt} → ${endTxt}\n` +
         `Indirizzo officina: ${addressLine}\n` +
+        `Costo perizia: ${(ir.quotedPriceCents / 100).toLocaleString("it-IT", { style: "currency", currency: "EUR" })}\n` +
         `${mapsLink ? `Google Maps: ${mapsLink}\n` : ""}` +
         `A presto.`;
 
@@ -1394,7 +781,7 @@ router.post("/inspections/:id/confirm", async (req, res) => {
     });
   } catch (e: any) {
     console.error(e);
-    return res.status(500).json({ error: e?.message ?? "Errore server" });
+    return res.status(e?.status || 500).json({ error: e?.message ?? "Errore server" });
   }
 });
 
@@ -1451,10 +838,12 @@ router.post("/inspections/:id/cancel", async (req, res) => {
     }
 
     const out = await prisma.$transaction(async (tx) => {
-      const updated = await tx.inspectionRequest.update({
-        where: { id: inspectionId },
+      const changed = await tx.inspectionRequest.updateMany({
+        where: { id: inspectionId, inspectorId: myProfile.id, status: { in: ["ASSIGNED", "PENDING", "SEEN", "CONFIRMED"] } },
         data: { status: "CANCELLED" },
       });
+      if (!changed.count) throw Object.assign(new Error("Lo stato della perizia è cambiato. Aggiorna la pagina."), { status: 409 });
+      const updated = await tx.inspectionRequest.findUniqueOrThrow({ where: { id: inspectionId } });
 
       const reopened = await tx.inspectorSlot.update({
         where: { id: ir.inspectorSlotId },
@@ -1488,7 +877,10 @@ router.post("/inspections/:id/cancel", async (req, res) => {
       const toDelete = [previous?.id, next?.id].filter((id): id is number => typeof id === "number");
 
       if (toDelete.length) {
-        await tx.inspectorSlot.deleteMany({ where: { id: { in: toDelete } } });
+        const removed = await tx.inspectorSlot.deleteMany({ where: { id: { in: toDelete }, isAvailable: true } });
+        if (removed.count !== toDelete.length) {
+          throw Object.assign(new Error("Il calendario è cambiato. Riprova l’annullamento."), { status: 409 });
+        }
         await tx.inspectorSlot.update({
           where: { id: reopened.id },
           data: { startAt: mergedStart, endAt: mergedEnd },
@@ -1529,7 +921,7 @@ router.post("/inspections/:id/cancel", async (req, res) => {
     return res.json({ ok: true, request: out.updated, chatId: out.chatId });
   } catch (e: any) {
     console.error(e);
-    return res.status(500).json({ error: e?.message ?? "Errore server" });
+    return res.status(e?.status || 500).json({ error: e?.message ?? "Errore server" });
   }
 });
 

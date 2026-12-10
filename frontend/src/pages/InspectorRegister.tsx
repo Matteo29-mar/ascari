@@ -96,7 +96,7 @@ export default function InspectorRegister() {
         },
       });
 
-      nav("/inspector", { replace: true });
+      nav("/inspector/workshop#calendario", { replace: true });
     } catch (e: any) {
       setErr(
         e?.response?.data?.error ??
@@ -148,7 +148,7 @@ export default function InspectorRegister() {
               <span>03</span>
               <div>
                 <strong>Gestione perizie</strong>
-                <p>Potrai gestire appuntamenti, chat e resoconti.</p>
+                <p>Potrai gestire appuntamenti, chat e report.</p>
               </div>
             </div>
           </div>

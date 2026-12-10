@@ -207,7 +207,7 @@ export default function DealerRegister() {
               <span>02</span>
               <div>
                 <strong>Auto illimitate</strong>
-                <p>Dopo il profilo scegli STARTER o ADVANCED: entrambi includono auto illimitate.</p>
+                <p>Dopo il profilo scegli STARTER, MIDDLE o ADVANCED: il piano include la quota auto, i dispositivi e i token ARVE mensili.</p>
               </div>
             </div>
             <div className="inspector-register-benefit">

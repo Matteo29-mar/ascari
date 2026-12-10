@@ -12,6 +12,7 @@ import {
 } from '../../../backend/src/constants/carOptions';
 import SelectableDropdown from '../components/SelectableDropdown';
 import AddressAutocomplete from '../components/AddressAutocomplete';
+import { optimizeImageFileToDataURL } from '../utils/imageOptimization';
 
 type Car = {
   id: number;
@@ -337,7 +338,7 @@ export default function CarEdit() {
     const arr: string[] = [];
 
     for (const f of Array.from(files)) {
-      const dataUrl = await fileToDataURL(f);
+      const dataUrl = await optimizeImageFileToDataURL(f);
       arr.push(dataUrl);
     }
 
@@ -635,7 +636,7 @@ export default function CarEdit() {
             <div className="grid">
               {photos.map((src, i) => (
                 <div key={i} className="card">
-                  <img src={src} style={{ width: '100%', display: 'block' }} />
+                  <img src={src} alt={`Foto auto ${i + 1}`} loading="lazy" decoding="async" style={{ width: '100%', display: 'block' }} />
                   <div className="card-body">
                     <div className="row space">
                       <small className="muted">{i === 0 ? '#1' : '#' + (i + 1)}</small>
@@ -751,15 +752,4 @@ export default function CarEdit() {
       </div>
     </div>
   );
-}
-
-function fileToDataURL(f: File): Promise<string> {
-  return new Promise((resolve, reject) => {
-    const r = new FileReader();
-
-    r.onload = () => resolve(String(r.result));
-    r.onerror = () => reject(r.error || new Error('Errore nella lettura del file'));
-
-    r.readAsDataURL(f);
-  });
 }

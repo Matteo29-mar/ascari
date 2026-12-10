@@ -109,11 +109,16 @@ async function persistAnalysis(
 
 export async function analyzeHybridPrice(
   prisma: PrismaClient,
-  input: ArvePricingInput
+  input: ArvePricingInput,
+  options: { persist?: boolean; dealerOnly?: boolean } = {}
 ): Promise<ArvePricingResult> {
   const [privateMatches, marketReferences, dealerReferences] = await Promise.all([
-    findPrivateDatasetMatches(prisma, input, input.carId),
-    findMarketReferenceMatches(prisma, input),
+    options.dealerOnly
+      ? Promise.resolve([])
+      : findPrivateDatasetMatches(prisma, input, input.carId),
+    options.dealerOnly
+      ? Promise.resolve([])
+      : findMarketReferenceMatches(prisma, input),
     findDealerReferenceMatches(prisma, input),
   ]);
 
@@ -160,7 +165,9 @@ export async function analyzeHybridPrice(
     }
   }
 
-  await persistAnalysis(prisma, input, result, analysisError);
+  if (options.persist !== false) {
+    await persistAnalysis(prisma, input, result, analysisError);
+  }
 
   const marketSummary = summarizeMarketReferences(marketReferences);
   const dealerSummary = summarizeDealerReferences(dealerReferences);

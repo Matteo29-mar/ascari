@@ -8,6 +8,8 @@ type InspectionRequest = {
   id: number;
   status: string;
   matchType: string;
+  quotedPriceCents: number;
+  quotedPriceDescription: string;
   startAt: string;
   endAt: string;
   car?: {
@@ -294,6 +296,11 @@ export default function InspectorDashboard() {
 
                     <div style={{ opacity: 0.8, marginTop: 4 }}>
                       Status: <b>{r.status}</b> • Match: <b>{r.matchType}</b>
+                    </div>
+
+                    <div className="inspection-booked-price">
+                      <b>{(r.quotedPriceCents / 100).toLocaleString("it-IT", { style: "currency", currency: "EUR" })}</b>
+                      <p className="inspection-price-description">{r.quotedPriceDescription}</p>
                     </div>
 
                     {r.seller?.email && (

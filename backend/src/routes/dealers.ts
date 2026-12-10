@@ -295,14 +295,18 @@ router.post("/register", async (req, res) => {
       select: PUBLIC_DEALER_SELECT,
     });
 
-    // Il profilo concessionario nasce senza accesso commerciale:
-    // STARTER o ADVANCED devono essere attivati tramite Stripe.
+    // I nuovi profili ricevono 60 giorni di prova; il piano viene scelto
+    // tramite Checkout e Stripe avvia l'addebito al termine della prova.
+    const trialStartedAt = new Date();
+    const trialEndsAt = new Date(trialStartedAt.getTime() + 60 * 24 * 60 * 60 * 1000);
     await prisma.dealerSubscription.upsert({
       where: { dealerProfileId: profile.id },
       create: {
         dealerProfileId: profile.id,
         plan: "STARTER",
-        status: "INACTIVE",
+        status: "TRIALING",
+        trialStartedAt,
+        trialEndsAt,
       },
       update: {},
     });

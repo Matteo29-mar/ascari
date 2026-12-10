@@ -13,6 +13,12 @@ enum CarMarketStatus {
   REMOVED_AFTER_SALE
 }
 
+enum CarAudience {
+  PRIVATE
+  DEALERS
+  BOTH
+}
+
 enum CashoutStatus {
   REQUESTED
   PAID
@@ -20,9 +26,37 @@ enum CashoutStatus {
   CANCELLED
 }
 
+enum TransportStatus {
+  MATCHING
+  ACCEPTED
+  IN_PROGRESS
+  DELIVERED
+  COMPLETED
+  CANCELLED
+}
+
+enum TransportCandidateStatus {
+  PENDING
+  ACCEPTED
+  DECLINED
+  EXPIRED
+}
+
+enum TransportDocumentType {
+  PICKUP
+  DELIVERY
+  OTHER
+}
+
 enum DealerPlan {
   STARTER
+  MIDDLE
   ADVANCED
+}
+
+enum DealerAddonType {
+  DEVICE
+  TOKEN
 }
 
 enum DealerSubscriptionStatus {
@@ -63,12 +97,18 @@ model User {
   buyerChats  Chat[] @relation("BuyerChats")
   sellerChats Chat[] @relation("SellerChats")
 
-  inspectorProfile InspectorProfile?
-  dealerProfile    DealerProfile?
+  inspectorProfile   InspectorProfile?
+  dealerProfile      DealerProfile?
+  transporterProfile TransporterProfile?
 
-  sellerInspectionRequests InspectionRequest[] @relation("SellerInspectionRequests")
+  sellerInspectionRequests InspectionRequest[]  @relation("SellerInspectionRequests")
   inspectionReports        InspectionReport[]
   inspectorCashouts        InspectorCashout[]
+  transporterCashouts      TransporterCashout[]
+  sellerTransportRequests  TransportRequest[]   @relation("SellerTransportRequests")
+  buyerTransportRequests   TransportRequest[]   @relation("BuyerTransportRequests")
+  requestedTransports      TransportRequest[]   @relation("RequestedTransports")
+  uploadedTransportDocs    TransportDocument[]
 
   buyerPayments  Payment[] @relation("BuyerPayments")
   sellerPayments Payment[] @relation("SellerPayments")
@@ -77,6 +117,20 @@ model User {
   sellerSaleHistories SaleHistory[] @relation("SellerSaleHistories")
 
   dealerReviews DealerReview[] @relation("DealerReviewAuthor")
+
+  accountStatus String @default("ACTIVE")
+  paymentDueAt DateTime?
+  accountStatusChangedAt DateTime?
+}
+
+model EmailBlacklist {
+  id        Int      @id @default(autoincrement())
+  email     String   @unique
+  expiresAt DateTime
+  reason    String?
+  createdAt DateTime @default(now())
+
+  @@index([expiresAt])
 }
 
 model DealerProfile {
@@ -105,9 +159,12 @@ model DealerProfile {
   createdAt DateTime @default(now())
   updatedAt DateTime @updatedAt
 
-  subscription DealerSubscription?
-  devices      DealerDevice[]
-  reviews      DealerReview[]
+  subscription  DealerSubscription?
+  devices       DealerDevice[]
+  addonPurchases DealerAddonPurchase[]
+  arveUsage     DealerArveUsage[]
+  reviews       DealerReview[]
+  savedSearches DealerSavedSearch[]
 
   @@index([city])
   @@index([latitude, longitude])
@@ -120,7 +177,11 @@ model DealerSubscription {
   dealerProfile   DealerProfile @relation(fields: [dealerProfileId], references: [id], onDelete: Cascade)
 
   plan   DealerPlan               @default(STARTER)
+  selectedPlan DealerPlan?
   status DealerSubscriptionStatus @default(INACTIVE)
+
+  trialStartedAt DateTime?
+  trialEndsAt    DateTime?
 
   stripeCustomerId     String? @unique
   stripeSubscriptionId String? @unique
@@ -137,6 +198,38 @@ model DealerSubscription {
 
   @@index([plan, status])
   @@index([stripePriceId])
+  @@index([trialEndsAt])
+}
+
+model DealerAddonPurchase {
+  id              String          @id @default(cuid())
+  dealerProfileId String
+  dealerProfile   DealerProfile   @relation(fields: [dealerProfileId], references: [id], onDelete: Cascade)
+  type            DealerAddonType
+  quantity        Int
+  amountCents     Int
+  stripeSessionId String          @unique
+  stripePaymentIntentId String?
+  purchasedAt     DateTime        @default(now())
+  validUntil      DateTime
+  createdAt       DateTime        @default(now())
+
+  @@index([dealerProfileId, type, validUntil])
+}
+
+model DealerArveUsage {
+  id              String        @id @default(cuid())
+  dealerProfileId String
+  dealerProfile   DealerProfile @relation(fields: [dealerProfileId], references: [id], onDelete: Cascade)
+  periodStart     DateTime
+  periodEnd       DateTime
+  includedUsed    Int           @default(0)
+  extraUsed       Int           @default(0)
+  createdAt       DateTime      @default(now())
+  updatedAt       DateTime      @updatedAt
+
+  @@unique([dealerProfileId, periodStart])
+  @@index([dealerProfileId, periodEnd])
 }
 
 model DealerDevice {
@@ -145,10 +238,10 @@ model DealerDevice {
   dealerProfileId String
   dealerProfile   DealerProfile @relation(fields: [dealerProfileId], references: [id], onDelete: Cascade)
 
-  deviceId  String
-  label     String?
-  userAgent String?
-  lastSeenAt DateTime @default(now())
+  deviceId   String
+  label      String?
+  userAgent  String?
+  lastSeenAt DateTime  @default(now())
   revokedAt  DateTime?
 
   createdAt DateTime @default(now())
@@ -159,6 +252,59 @@ model DealerDevice {
   @@index([lastSeenAt])
 }
 
+model DealerSavedSearch {
+  id String @id @default(cuid())
+
+  dealerProfileId String
+  dealerProfile   DealerProfile @relation(fields: [dealerProfileId], references: [id], onDelete: Cascade)
+
+  name String
+
+  brands        String[]
+  models        String[]
+  fuelTypes     String[]
+  transmissions String[]
+
+  yearMin Int?
+  yearMax Int?
+
+  mileageMin Int?
+  mileageMax Int?
+
+  horsepowerMin Int?
+  horsepowerMax Int?
+
+  priceMin Int?
+  priceMax Int?
+
+  radiusKm             Int     @default(70)
+  notificationsEnabled Boolean @default(true)
+
+  matches DealerSavedSearchMatch[]
+
+  createdAt DateTime @default(now())
+  updatedAt DateTime @updatedAt
+
+  @@index([dealerProfileId, createdAt])
+}
+
+model DealerSavedSearchMatch {
+  id String @id @default(cuid())
+
+  savedSearchId String
+  savedSearch   DealerSavedSearch @relation(fields: [savedSearchId], references: [id], onDelete: Cascade)
+
+  carId Int
+  car   Car @relation(fields: [carId], references: [id], onDelete: Cascade)
+
+  emailedAt DateTime?
+  createdAt DateTime  @default(now())
+
+  @@unique([savedSearchId, carId])
+  @@index([carId])
+  @@index([emailedAt])
+}
+
 model DealerReview {
   id Int @id @default(autoincrement())
 
@@ -166,7 +312,7 @@ model DealerReview {
   dealerProfile   DealerProfile @relation(fields: [dealerProfileId], references: [id], onDelete: Cascade)
 
   authorId String
-  author   User @relation("DealerReviewAuthor", fields: [authorId], references: [id], onDelete: Cascade)
+  author   User   @relation("DealerReviewAuthor", fields: [authorId], references: [id], onDelete: Cascade)
 
   rating  Int
   comment String?
@@ -177,6 +323,151 @@ model DealerReview {
   @@unique([dealerProfileId, authorId])
   @@index([dealerProfileId, createdAt])
   @@index([rating])
+}
+
+model PlatformSetting {
+  id        String   @id @default(cuid())
+  key       String   @unique
+  value     String
+  createdAt DateTime @default(now())
+  updatedAt DateTime @updatedAt
+}
+
+model TransporterProfile {
+  id     String @id @default(cuid())
+  userId String @unique
+  user   User   @relation(fields: [userId], references: [id], onDelete: Cascade)
+
+  businessName String
+  address      String
+  city         String
+  email        String
+  phone        String
+  logoUrl      String?
+  latitude     Float?
+  longitude    Float?
+  radiusKm     Int     @default(70)
+  workStartMin Int     @default(540)
+  workEndMin   Int     @default(1080)
+  isActive     Boolean @default(true)
+
+  createdAt DateTime @default(now())
+  updatedAt DateTime @updatedAt
+
+  slots      TransporterSlot[]
+  candidates TransportCandidate[]
+  requests   TransportRequest[]
+
+  @@index([latitude, longitude])
+  @@index([radiusKm])
+  @@index([isActive])
+}
+
+model TransporterSlot {
+  id            Int                @id @default(autoincrement())
+  transporterId String
+  transporter   TransporterProfile @relation(fields: [transporterId], references: [id], onDelete: Cascade)
+  startAt       DateTime
+  endAt         DateTime
+  isAvailable   Boolean            @default(true)
+  createdAt     DateTime           @default(now())
+
+  @@index([transporterId, startAt])
+  @@index([transporterId, endAt])
+}
+
+model TransportRequest {
+  id Int @id @default(autoincrement())
+
+  carId Int
+  car   Car @relation(fields: [carId], references: [id], onDelete: Cascade)
+
+  paymentId Int     @unique
+  payment   Payment @relation(fields: [paymentId], references: [id], onDelete: Cascade)
+
+  sellerId      String
+  seller        User   @relation("SellerTransportRequests", fields: [sellerId], references: [id])
+  buyerId       String
+  buyer         User   @relation("BuyerTransportRequests", fields: [buyerId], references: [id])
+  requestedById String
+  requestedBy   User   @relation("RequestedTransports", fields: [requestedById], references: [id])
+
+  transporterId String?
+  transporter   TransporterProfile? @relation(fields: [transporterId], references: [id], onDelete: SetNull)
+
+  pickupAddress   String
+  pickupLat       Float
+  pickupLng       Float
+  deliveryAddress String
+  deliveryLat     Float
+  deliveryLng     Float
+  scheduledAt     DateTime
+  feeEur          Int
+  status          TransportStatus @default(MATCHING)
+
+  acceptedAt  DateTime?
+  pickedUpAt  DateTime?
+  deliveredAt DateTime?
+  completedAt DateTime?
+  createdAt   DateTime  @default(now())
+  updatedAt   DateTime  @updatedAt
+
+  candidates TransportCandidate[]
+  documents  TransportDocument[]
+  chat       Chat?                @relation("TransportChat")
+  cashout    TransporterCashout?
+
+  @@index([transporterId, scheduledAt])
+  @@index([sellerId, createdAt])
+  @@index([buyerId, createdAt])
+  @@index([status])
+}
+
+model TransportCandidate {
+  id                 Int                      @id @default(autoincrement())
+  requestId          Int
+  request            TransportRequest         @relation(fields: [requestId], references: [id], onDelete: Cascade)
+  transporterId      String
+  transporter        TransporterProfile       @relation(fields: [transporterId], references: [id], onDelete: Cascade)
+  pickupDistanceKm   Float
+  deliveryDistanceKm Float
+  status             TransportCandidateStatus @default(PENDING)
+  createdAt          DateTime                 @default(now())
+  updatedAt          DateTime                 @updatedAt
+
+  @@unique([requestId, transporterId])
+  @@index([transporterId, status])
+}
+
+model TransportDocument {
+  id           Int                   @id @default(autoincrement())
+  requestId    Int
+  request      TransportRequest      @relation(fields: [requestId], references: [id], onDelete: Cascade)
+  uploadedById String
+  uploadedBy   User                  @relation(fields: [uploadedById], references: [id])
+  type         TransportDocumentType @default(OTHER)
+  name         String
+  url          String
+  mimeType     String?
+  createdAt    DateTime              @default(now())
+
+  @@index([requestId, createdAt])
+}
+
+model TransporterCashout {
+  id                Int              @id @default(autoincrement())
+  requestId         Int              @unique
+  request           TransportRequest @relation(fields: [requestId], references: [id], onDelete: Cascade)
+  transporterUserId String
+  transporterUser   User             @relation(fields: [transporterUserId], references: [id])
+  amountEur         Int
+  status            CashoutStatus    @default(REQUESTED)
+  stripeTransferId  String?          @unique
+  paidAt            DateTime?
+  createdAt         DateTime         @default(now())
+  updatedAt         DateTime         @updatedAt
+
+  @@index([transporterUserId, status])
 }
 
 model InspectorProfile {
@@ -195,6 +486,8 @@ model InspectorProfile {
   longitude Float?
 
   radiusKm Int @default(70)
+  inspectionPriceCents Int    @default(12000)
+  priceDescription     String @default("Tariffa standard ASCARI per la perizia del veicolo.")
 
   workStartMin Int @default(540)
   workEndMin   Int @default(1080)
@@ -249,6 +542,13 @@ model InspectionRequest {
   status    InspectionStatus @default(PENDING)
   matchType MatchType        @default(PERFECT)
 
+  quotedPriceCents       Int    @default(12000)
+  quotedPriceDescription String @default("Tariffa standard ASCARI per la perizia del veicolo.")
+  sellerPaymentStatus String @default("NOT_REQUIRED")
+  sellerPaymentIntentId String? @unique
+  sellerCheckoutSessionId String? @unique
+  sellerPaymentDueAt DateTime?
+  sellerPaidAt DateTime?
   notes String?
 
   chat Chat? @relation("InspectionChat")
@@ -274,6 +574,8 @@ model Car {
   offerPrice1 Int
   offerPrice2 Int
   offerPrice3 Int
+  audience CarAudience @default(BOTH)
+  pricingSource String @default("OWNER")
 
   trimLevel    String?
   priceEur     Int?
@@ -299,6 +601,8 @@ model Car {
   salePriceEur        Int?
   ascariFeeEur        Int?
   inspectionFeeEur    Int?
+  transportRequested  Boolean   @default(false)
+  transportFeeEur     Int?
   sellerNetEur        Int?
   paymentStatus       String    @default("NOT_CONFIGURED")
   paymentConfiguredAt DateTime?
@@ -332,12 +636,14 @@ model Car {
   likes Like[]
 
   inspectionRequests InspectionRequest[]
+  transportRequests  TransportRequest[]
 
   inspectionReports InspectionReport[]
 
-  qrToken         String?   @unique
-  qrCodeCreatedAt DateTime?
-  qrScans         QrScan[]
+  qrToken                  String?                  @unique
+  qrCodeCreatedAt          DateTime?
+  qrScans                  QrScan[]
+  dealerSavedSearchMatches DealerSavedSearchMatch[]
 
   dealerPlanSuspended   Boolean   @default(false)
   dealerPlanSuspendedAt DateTime?
@@ -348,6 +654,7 @@ model Car {
   @@index([make, model])
   @@index([latitude, longitude])
   @@index([ownerId])
+  @@index([audience, marketStatus])
   @@index([paymentEnabled])
   @@index([marketStatus])
   @@index([removalScheduledAt])
@@ -376,8 +683,8 @@ model ArvePricingAnalysis {
   confidence     Float
   evidenceLevel  Int
 
-  comparableItems     Json?
-  privateMatchesCount          Int   @default(0)
+  comparableItems             Json?
+  privateMatchesCount         Int   @default(0)
   marketReferenceMatchesCount Int   @default(0)
   marketReferenceQuality      Float @default(0)
   marketReferenceMedian       Int?
@@ -507,7 +814,7 @@ model ArveMarketObservation {
   car   Car? @relation(fields: [carId], references: [id], onDelete: SetNull)
 
   type        ArveMarketObservationType
-  externalKey String @unique
+  externalKey String                    @unique
 
   make         String
   model        String
@@ -579,13 +886,22 @@ model InspectionReport {
   valuationOpinion String?
   estimatedValue   Int?
 
-  ratings InspectionRating[]
+  ratings     InspectionRating[]
+  externalPdf InspectionReportPdf?
 
   createdAt DateTime @default(now())
   updatedAt DateTime @updatedAt
 
   @@index([inspectorUserId, createdAt])
   @@index([carId])
+}
+
+// Il contenuto viene letto solo dai download PDF, mai dalle liste dei report.
+model InspectionReportPdf {
+  reportId Int              @id
+  report   InspectionReport @relation(fields: [reportId], references: [id], onDelete: Cascade)
+  fileName String
+  content  Bytes
 }
 
 model InspectionRating {
@@ -681,10 +997,14 @@ model Chat {
   inspectionRequestId Int?
   inspectionRequest   InspectionRequest? @relation("InspectionChat", fields: [inspectionRequestId], references: [id], onDelete: Cascade)
 
+  transportRequestId Int?
+  transportRequest   TransportRequest? @relation("TransportChat", fields: [transportRequestId], references: [id], onDelete: Cascade)
+
   messages Message[]
 
   @@unique([offerId])
   @@unique([inspectionRequestId])
+  @@unique([transportRequestId])
   @@index([buyerId, createdAt])
   @@index([sellerId, createdAt])
 }
@@ -723,12 +1043,15 @@ model Payment {
   amountEur        Int
   ascariFeeEur     Int
   inspectionFeeEur Int?
+  transportFeeEur  Int?
   sellerNetEur     Int
   currency         String @default("eur")
 
   status     String    @default("CREATED")
   paidAt     DateTime?
   refundedAt DateTime?
+
+  transportRequest TransportRequest?
 
   createdAt DateTime @default(now())
   updatedAt DateTime @updatedAt
@@ -756,6 +1079,7 @@ model SaleHistory {
   amountEur        Int
   ascariFeeEur     Int?
   inspectionFeeEur Int?
+  transportFeeEur  Int?
   sellerNetEur     Int?
 
   currency String @default("eur")

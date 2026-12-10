@@ -1201,3 +1201,114 @@ sal 18/09/2026
 sal 25/09/2026
 - inserire trasportatori come se fosse un periziatore, schermata simile ma trasportatore
 - Mattia deve finire di vedere il contratto prox settimana ci sentiamo per firmare e poi sentiamo fiscozen 
+
+
+update 01/10/2026
+- ottimizzato vari parti del codice, compresso video home e tolto il caricamento preventivo di alcune parte come mapbox e stripe se non
+    servono alla home quando carichi
+
+update 02/02/2026
+- creata nuova chiave API KEY per resend invio mail
+- confermo che i concessionari premium ricevono la mail della ricerca salvata (fatto test con audi q5), link dalla mail ti porta direttamente 
+    al filtro con tasto rimuovi filtro, clicchi filtro ed appare 
+
+
+sal 03/10/2026
+- calcolatore arve dentro concessionarie negli abbonamenti
+
+
+update 06/10/2026
+- aggiunto il nuovo profilo trasportatore
+    visuale identica al periziatore, con appuntamenti, creazione, calendar e sezione documenti
+    funziona così se è ritenuto necessario si applica il costo del trasportatore tra A e B, si decide il punto di partenza e arrivo con la 
+    data e se c'è un trasportatore si crea l'appuntamneto il costo viene poi chiesto dopo 
+
+update 09/10/2026
+- modificato la sezione trasportatore
+1. Prima foto, vorrei che negli indirizzi al posto di scriverlo tutto vorrei che ci fossero i suggerimenti
+2. seconda foto, vorrei che ci fosse il pop up in stile ascari al posto di quello standard
+3. terza foto. vorrei capire cosa serve questa sezione del documenti trasporto? 
+4. quarto foto dopo che è stato richiesto il compenso appare sulla dashboard di stripe una volta , corretto, però mi aspetterei un cambio di stato del bottone, tipo " cashout già fatto" 
+5. la quinta foto come vista non mi fa impazzire, vorrei che fosse simile alla sesta foto del periziatore
+
+sal 10/10/2026
+- mercato nicchia ma stagnante 
+- 0 a 5000 2,5% - 5000 a 20000 5% - 20000 a 35000 6% - da 35000 in su 7,5% commissione ascari variabili a scaglioni 
+- arve con prezzi di trattamento dell'auto + commissione ascari + commissione stripe
+- storico trasportatore da popolare con resoconto trasporto
+- migliorare posizione delle palette colori 
+- notifica della perizia, per venditore e compratore
+- va in giù la parte di chat in automatico 
+- inserire stato avanzamento trasporto
+- focus sul flusso intero del concessionario
+
+update 14/10/2026
+- eliminato lo scrool della chat, c'èera un problema con la sezione chat che aveva un pooling di 3 secondi sulla chat e rigenerati
+- migliorato i tasti delle card della sezione mio garage e periziatore 
+- tolto sezione documenti dal privato 
+
+sal 24/10/2026
+- il nome del multipubblicatore infocar 
+- arve con analizer foto 
+
+
+update 29/10/2026
+seguendo scaletta creata
+- funzionamento abbonamento
+    60 giorni di prova, aumento da 50 a 200 starter e 125 a 400 advanced
+- calcolatore arve inserito sulla piattaforma concessionaria(fare test approfonditi)
+
+sal 31/10/2026
+- testare il multi dispositivo FATTO
+- sistemare pop up abbonamento in stile ascari
+- vendita btob con flag di controllo su che chi vuoi vendere
+- qr scansioni, scansioni oggi, ultima scansione solo per mercato offline e per privati. motivazione il dealer non ha bisogno di sapere 
+    quante scansioni ha sulla sua macchna del parco auto. FATTO
+- cambiare fonte dati con prezzi ritiro( Prezzi ritiro arte ) e non vendita( prezzi  test Ascari ARVE ) far uscire il prezzo di mediana al posto del
+    blueprint 600 euro 
+
+update 03/11/2026
+- testato il multi dispositivo, non ti fa fare nulla se superi i dispositivi collegati a quell'account, permettiamo di revocare accesso
+    all'altra sesssione o di passare al piano superiore, da valutare.
+
+
+sal 07/11/2026
+- nuove colonne prezzi 
+    starter 125 al mese
+        - 50 auto caricate manualmente
+        - 10 token arve al mese
+        - 1 dispositivo alla volta
+        - garage b to c solo vendita ai privati
+
+    middle 225 al mese
+        - auto illimitate manuale
+        - 3 dispositivi 
+        - token arve 50 
+        - statistiche auto
+        - garage b to b e b to c vendita concessionari e privati
+
+    advanced 425 euro al mese 
+        - dispositivi 5 
+        - auto illimitate
+        - token arve 100
+        - Ricerche personalizzate geolocalizzate con notifiche email
+        - garage b to b e b to c vendita concessionari e privati
+
+per tutti i 3 account la possibilità di acquistare una tantum
+- dispositivi, 1 dispositivi 7,99 l'uno, qunado finisce il mese scade e se lo rivuole lo ricompra.
+- token, 10 token 33 euro, 20 token 60 euro e 30 token 80 euro 
+
+
+giorno test 13/11/2026
+- non va inserimento indirizzo in crea officina per periziatore
+- levare tasto per il periziatore crea offerta 
+- sistemare disposizione colori palette
+- oscurare tasto trasportatore e funzionalità allegate
+- gitignore sulle foto per ridurre il COMMIT
+
+update 14/11/2026
+- creata pagina di manutenzione sul sito
+
+
+
+

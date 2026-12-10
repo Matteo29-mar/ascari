@@ -1,7 +1,8 @@
 import React, { useEffect, useMemo, useState } from "react";
 import { useAuth } from "@clerk/clerk-react";
 import { useNavigate } from "react-router-dom";
-import { http } from "../api";
+import { deleteInspectionPhoto as deleteInspectionPhotoApi, getInspectionPhotos, http, uploadInspectionPhoto } from "../api";
+import InspectionPdfUpload from "../components/InspectionPdfUpload";
 import AscariPopup from "../components/AscariPopup";
 import inspectionCarBlueprint from "../assets/inspection-car-blueprint.jpg";
 
@@ -38,12 +39,14 @@ type ReportCashout = {
 
 type ArchiveReport = {
   id: number;
+  externalPdf?: { fileName: string } | null;
   title?: string | null;
   overallStatus?: string | null;
   plate?: string | null;
   km?: number | null;
   createdAt: string;
   cashout?: ReportCashout | null;
+  cashoutEligible?: boolean;
   car?: {
     id: number;
     make: string;
@@ -56,6 +59,8 @@ type ArchiveReport = {
     startAt: string;
     endAt: string;
     status: string;
+    quotedPriceCents?: number;
+    sellerPaymentStatus?: string;
   };
 };
 
@@ -124,6 +129,21 @@ const SCORE_LABELS: Record<number, string> = {
   5: "Come nuovo",
 };
 
+type InspectionPhotoType = "front" | "left" | "right" | "rear" | "interior" | "engine";
+
+const INSPECTION_PHOTO_SLOTS: Array<{ type: InspectionPhotoType; label: string }> = [
+  { type: "front", label: "Davanti" },
+  { type: "left", label: "Sinistra" },
+  { type: "right", label: "Destra" },
+  { type: "rear", label: "Dietro" },
+  { type: "interior", label: "Interno" },
+  { type: "engine", label: "Motore" },
+];
+
+function emptyInspectionPhotos(): Record<InspectionPhotoType, string | null> {
+  return { front: null, left: null, right: null, rear: null, interior: null, engine: null };
+}
+
 const HOTSPOTS: Hotspot[] = [
   { pointKey: "bodywork_front", pointLabel: "Frontale", category: "BODYWORK", x: 75, y: 37 },
   { pointKey: "bodywork_left", pointLabel: "Fiancata sinistra", category: "BODYWORK", x: 45, y: 38 },
@@ -188,6 +208,9 @@ export default function InspectorReport() {
   const [activePoint, setActivePoint] = useState<Hotspot | null>(null);
   const [pointDraft, setPointDraft] = useState<PointRating>({ score: null, note: "" });
   const [popup, setPopup] = useState<PopupState>({ open: false, message: "", variant: "info" });
+  const [inspectionPhotos, setInspectionPhotos] = useState<Record<InspectionPhotoType, string | null>>(emptyInspectionPhotos);
+  const [uploadingPhotoType, setUploadingPhotoType] = useState<InspectionPhotoType | null>(null);
+  const [deletingPhotoType, setDeletingPhotoType] = useState<InspectionPhotoType | null>(null);
 
   async function authHeaders() {
     const token = await getToken();
@@ -214,7 +237,7 @@ export default function InspectorReport() {
         setPopup({
           open: true,
           title: "Errore caricamento",
-          message: e?.response?.data?.error ?? e?.message ?? "Errore caricamento resoconti",
+          message: e?.response?.data?.error ?? e?.message ?? "Errore caricamento report",
           variant: "error",
         });
       } finally {
@@ -251,20 +274,84 @@ export default function InspectorReport() {
     return Math.round((values.reduce((sum, score) => sum + score, 0) / values.length) * 10) / 10;
   }, [ratings]);
 
+  async function loadRequestPhotos(inspectionRequestId: number) {
+    try {
+      const token = await getToken();
+      if (!token) return;
+      const data = await getInspectionPhotos(inspectionRequestId, token);
+      const next = emptyInspectionPhotos();
+      for (const item of data?.photos ?? []) {
+        if (item?.exists && INSPECTION_PHOTO_SLOTS.some((slot) => slot.type === item.type)) {
+          next[item.type as InspectionPhotoType] = `${item.url}?v=${Date.now()}`;
+        }
+      }
+      setInspectionPhotos(next);
+    } catch (e: any) {
+      console.error("Errore caricamento foto perizia", e);
+      setPopup({
+        open: true,
+        title: "Foto perizia",
+        message: e?.response?.data?.error ?? e?.message ?? "Impossibile caricare le foto della perizia.",
+        variant: "error",
+      });
+    }
+  }
+
+  async function handlePhotoUpload(type: InspectionPhotoType, file?: File) {
+    if (!selectedRequest || !file) return;
+    if (!["image/jpeg", "image/png"].includes(file.type)) {
+      setPopup({ open: true, title: "Formato non supportato", message: "Carica una foto JPG, JPEG o PNG.", variant: "warning" });
+      return;
+    }
+    if (file.size > 10 * 1024 * 1024) {
+      setPopup({ open: true, title: "Foto troppo grande", message: "La dimensione massima consentita per ogni foto e 10 MB.", variant: "warning" });
+      return;
+    }
+    try {
+      setUploadingPhotoType(type);
+      const token = await getToken();
+      if (!token) throw new Error("Token mancante");
+      const data = await uploadInspectionPhoto(selectedRequest.id, type, file, token);
+      setInspectionPhotos((prev) => ({ ...prev, [type]: data?.url || prev[type] }));
+    } catch (e: any) {
+      setPopup({ open: true, title: "Errore foto", message: e?.response?.data?.error ?? e?.message ?? "Errore caricamento foto.", variant: "error" });
+    } finally {
+      setUploadingPhotoType(null);
+    }
+  }
+
+  async function handlePhotoDelete(type: InspectionPhotoType) {
+    if (!selectedRequest) return;
+    try {
+      setDeletingPhotoType(type);
+      const token = await getToken();
+      if (!token) throw new Error("Token mancante");
+      await deleteInspectionPhotoApi(selectedRequest.id, type, token);
+      setInspectionPhotos((prev) => ({ ...prev, [type]: null }));
+    } catch (e: any) {
+      setPopup({ open: true, title: "Errore foto", message: e?.response?.data?.error ?? e?.message ?? "Errore eliminazione foto.", variant: "error" });
+    } finally {
+      setDeletingPhotoType(null);
+    }
+  }
+
   function openNewReport() {
     setShowForm(true);
     setSelectedRequest(null);
     setForm(emptyForm);
     setRatings(emptyRatings());
+    setInspectionPhotos(emptyInspectionPhotos());
   }
 
   function selectRequest(request: PendingRequest) {
     setSelectedRequest(request);
     setRatings(emptyRatings());
+    setInspectionPhotos(emptyInspectionPhotos());
+    void loadRequestPhotos(request.id);
     setForm({
       ...emptyForm,
       inspectionRequestId: String(request.id),
-      title: `Resoconto ${request.car?.make ?? ""} ${request.car?.model ?? ""} ${request.car?.year ?? ""}`.trim(),
+      title: `Report ${request.car?.make ?? ""} ${request.car?.model ?? ""} ${request.car?.year ?? ""}`.trim(),
       km: request.car?.mileageKm != null ? String(request.car.mileageKm) : "",
       inspectionDate: new Date().toISOString().slice(0, 16),
       location: request.car?.city ?? "",
@@ -297,13 +384,13 @@ export default function InspectorReport() {
       const url = URL.createObjectURL(blob);
       const link = document.createElement("a");
       link.href = url;
-      link.download = `resoconto-${reportId}.pdf`;
+      link.download = `report-${reportId}.pdf`;
       document.body.appendChild(link);
       link.click();
       link.remove();
       URL.revokeObjectURL(url);
       if (showSuccessPopup) {
-        setPopup({ open: true, title: "PDF generato", message: "Il PDF della perizia è pronto.", variant: "success" });
+        setPopup({ open: true, title: "Download PDF", message: "Il PDF della perizia è pronto.", variant: "success" });
       }
     } catch (e: any) {
       setPopup({
@@ -359,16 +446,17 @@ export default function InspectorReport() {
       );
 
       const reportId = data?.report?.id;
-      if (!reportId) throw new Error("Resoconto creato ma ID non ricevuto");
+      if (!reportId) throw new Error("Report creato ma ID non ricevuto");
       await downloadPdf(reportId, false);
       setShowForm(false);
       setSelectedRequest(null);
       setForm(emptyForm);
       setRatings(emptyRatings());
+      setInspectionPhotos(emptyInspectionPhotos());
       await loadAll();
       setPopup({
         open: true,
-        title: "Resoconto salvato",
+        title: "Report salvato",
         message: "La perizia visuale è stata salvata e il PDF è stato generato.",
         variant: "success",
       });
@@ -376,7 +464,7 @@ export default function InspectorReport() {
       setPopup({
         open: true,
         title: "Errore salvataggio",
-        message: e?.response?.data?.error ?? e?.message ?? "Errore salvataggio resoconto",
+        message: e?.response?.data?.error ?? e?.message ?? "Errore salvataggio report",
         variant: "error",
       });
     } finally {
@@ -384,10 +472,26 @@ export default function InspectorReport() {
     }
   }
 
+  async function saveExternalPdf(requestId: number, file: File) {
+    setSaving(true);
+    try {
+      const headers = await authHeaders();
+      const body = new FormData();
+      body.append("file", file);
+      const { data } = await http.post(`/inspection-reports/request/${requestId}/pdf`, body, { headers });
+      setPending(previous => previous.filter(request => request.id !== requestId));
+      setArchive(previous => [{ ...data.report, externalPdf: { fileName: file.name } }, ...previous]);
+      setShowForm(false);
+      setPopup({ open: true, title: "Report salvato", message: "Il PDF è in archivio e la perizia è completata.", variant: "success" });
+    } catch (e: any) {
+      setPopup({ open: true, title: "Errore salvataggio", message: e?.response?.data?.error || e.message || "Impossibile salvare il PDF.", variant: "error" });
+    } finally { setSaving(false); }
+  }
+
   function deleteReport(reportId: number) {
     setPopup({
       open: true,
-      title: "Eliminare resoconto?",
+      title: "Eliminare report?",
       message: "La perizia tornerà confermata e l'auto non risulterà più periziata.",
       variant: "warning",
       confirmText: deleting ? "Eliminazione..." : "Elimina",
@@ -399,7 +503,7 @@ export default function InspectorReport() {
           await http.delete(`/inspection-reports/${reportId}`, { headers });
           await loadAll();
           setDeleting(false);
-          setPopup({ open: true, title: "Resoconto eliminato", message: "Il resoconto è stato eliminato.", variant: "success" });
+          setPopup({ open: true, title: "Report eliminato", message: "Il report è stato eliminato.", variant: "success" });
         } catch (e: any) {
           setDeleting(false);
           setPopup({ open: true, title: "Errore eliminazione", message: e?.response?.data?.error ?? e?.message ?? "Errore eliminazione", variant: "error" });
@@ -440,36 +544,40 @@ export default function InspectorReport() {
     }
   }
 
-  if (loading) return <div className="container">Caricamento resoconti…</div>;
+  if (loading) return <div className="container">Caricamento report…</div>;
 
   return (
     <div className="inspector-report-page">
       <div className="inspector-report-heading">
         <div>
           <span className="dealer-profile-kicker">ASCARI PERIZIE</span>
-          <h1>Resoconto</h1>
-          <p className="muted">Valuta ogni area direttamente sullo schema dell'auto con un punteggio da 1 a 5.</p>
+          <h1>Report</h1>
+          <p className="muted">Compila il report su ASCARI o carica il PDF della perizia.</p>
         </div>
-        <button className="btn" type="button" onClick={openNewReport}>Nuovo resoconto</button>
+        <button className="btn" type="button" onClick={openNewReport} disabled={saving}>Nuovo report</button>
       </div>
 
       {showForm && (
         <section className="card inspection-visual-card">
           <div className="card-body">
-            <h2>Nuovo resoconto</h2>
+            <h2>Nuovo report</h2>
             {!selectedRequest ? (
               <div className="inspection-request-picker">
-                <p className="muted">Seleziona una perizia confermata.</p>
+                <p className="muted">Seleziona l’auto per compilare il report su ASCARI oppure carica un PDF esterno.</p>
                 {pending.length === 0 ? (
-                  <p>Nessuna perizia confermata in attesa di resoconto.</p>
+                  <p>Nessuna perizia confermata in attesa di report.</p>
                 ) : (
                   <div className="inspection-request-grid">
                     {pending.map((request) => (
-                      <button className="inspection-request-card" type="button" key={request.id} onClick={() => selectRequest(request)}>
-                        <strong>{request.car?.make} {request.car?.model} ({request.car?.year})</strong>
-                        <span>{request.car?.title}</span>
-                        <small>{formatRange(request.startAt, request.endAt)}</small>
-                      </button>
+                      <div className="inspection-request-row" key={request.id}>
+                        <button className="inspection-request-card" type="button" disabled={saving} onClick={() => selectRequest(request)}>
+                          <strong>{request.car?.make} {request.car?.model} ({request.car?.year})</strong>
+                          <span>{request.car?.title}</span>
+                          <small>{formatRange(request.startAt, request.endAt)}</small>
+                          <span>Compila su ASCARI</span>
+                        </button>
+                        <InspectionPdfUpload busy={saving} onSave={file => saveExternalPdf(request.id, file)} />
+                      </div>
                     ))}
                   </div>
                 )}
@@ -485,13 +593,68 @@ export default function InspectorReport() {
                 </div>
 
                 <div className="inspection-meta-grid">
-                  <input className="input" value={form.title} onChange={(e) => updateField("title", e.target.value)} placeholder="Titolo resoconto" />
+                  <input className="input" value={form.title} onChange={(e) => updateField("title", e.target.value)} placeholder="Titolo report" />
                   <input className="input" value={form.plate} onChange={(e) => updateField("plate", e.target.value)} placeholder="Targa" />
                   <input className="input" value={form.vin} onChange={(e) => updateField("vin", e.target.value)} placeholder="VIN" />
                   <input className="input" type="number" value={form.km} onChange={(e) => updateField("km", e.target.value)} placeholder="Km" />
                   <input className="input" type="datetime-local" value={form.inspectionDate} onChange={(e) => updateField("inspectionDate", e.target.value)} />
                   <input className="input" value={form.location} onChange={(e) => updateField("location", e.target.value)} placeholder="Luogo" />
                 </div>
+
+                <section className="inspection-photo-section">
+                  <div className="inspection-photo-heading">
+                    <div>
+                      <h3>Documentazione fotografica</h3>
+                      <p className="muted">Le foto vengono salvate direttamente su AWS S3 e inserite nel PDF della perizia. Non vengono salvate nel database.</p>
+                    </div>
+                    <span className="tag">{Object.values(inspectionPhotos).filter(Boolean).length}/6 foto</span>
+                  </div>
+
+                  <div className="inspection-photo-grid">
+                    {INSPECTION_PHOTO_SLOTS.map((slot) => {
+                      const url = inspectionPhotos[slot.type];
+                      const busy = uploadingPhotoType === slot.type || deletingPhotoType === slot.type;
+                      return (
+                        <article className="inspection-photo-card" key={slot.type}>
+                          <div className="inspection-photo-preview">
+                            {url ? (
+                              <img src={url} alt={`Foto ${slot.label}`} />
+                            ) : (
+                              <span>Nessuna foto</span>
+                            )}
+                          </div>
+                          <strong>{slot.label}</strong>
+                          <div className="inspection-photo-actions">
+                            <label className={`btn secondary${busy ? " disabled" : ""}`}>
+                              {uploadingPhotoType === slot.type ? "Caricamento…" : url ? "Sostituisci" : "Carica foto"}
+                              <input
+                                type="file"
+                                accept="image/jpeg,image/png"
+                                hidden
+                                disabled={busy}
+                                onChange={(e) => {
+                                  const file = e.target.files?.[0];
+                                  void handlePhotoUpload(slot.type, file);
+                                  e.currentTarget.value = "";
+                                }}
+                              />
+                            </label>
+                            {url && (
+                              <button
+                                className="btn danger"
+                                type="button"
+                                disabled={busy}
+                                onClick={() => void handlePhotoDelete(slot.type)}
+                              >
+                                {deletingPhotoType === slot.type ? "Eliminazione…" : "Elimina"}
+                              </button>
+                            )}
+                          </div>
+                        </article>
+                      );
+                    })}
+                  </div>
+                </section>
 
                 <div className="inspection-score-legend">
                   {[1, 2, 3, 4, 5].map((score) => (
@@ -566,30 +729,33 @@ export default function InspectorReport() {
 
       <section className="inspection-archive-section">
         <div className="inspection-archive-heading">
-          <h2>Archivio resoconti</h2>
+          <h2>Archivio report</h2>
           <span className="tag">{archive.length}</span>
         </div>
         {archive.length === 0 ? (
-          <div className="card"><div className="card-body muted">Nessun resoconto archiviato.</div></div>
+          <div className="card"><div className="card-body muted">Nessun report archiviato.</div></div>
         ) : (
           <div className="grid inspection-archive-grid">
             {archive.map((report) => (
-              <article className="card" key={report.id}>
-                {report.car?.coverUrl && <img src={report.car.coverUrl} className="card-image" alt="Auto" />}
+              <article className="card inspection-archive-card" key={report.id}>
+                {report.car?.coverUrl && <img src={report.car.coverUrl} className="card-image" alt={`${report.car.make} ${report.car.model}`} loading="lazy" decoding="async" />}
                 <div className="card-body">
                   <span className="tag">#{report.id}</span>
                   <h3>{report.title || `${report.car?.make ?? ""} ${report.car?.model ?? ""}`}</h3>
                   <p className="muted">{new Date(report.createdAt).toLocaleString("it-IT")}</p>
+                  {report.externalPdf && <p className="muted">PDF esterno · {report.externalPdf.fileName}</p>}
                   {report.overallStatus && <p><strong>Valutazione:</strong> {report.overallStatus}</p>}
                   {report.cashout && <p className="muted">{formatCashoutStatus(report.cashout.status)}</p>}
-                  <div className="card-actions">
+                  <div className="card-actions inspection-report-actions">
                     <button className="btn" type="button" onClick={() => navigate(`/inspector/report/${report.id}`)}>Dettaglio</button>
                     <button className="btn secondary" type="button" onClick={() => downloadPdf(report.id, true)}>PDF</button>
-                    {!report.cashout && (
+                    {!report.cashout && (report.cashoutEligible ? (
                       <button className="btn secondary" type="button" disabled={cashoutLoadingId === report.id} onClick={() => requestCashout(report.id)}>
                         {cashoutLoadingId === report.id ? "Richiesta…" : "Richiedi cashout"}
                       </button>
-                    )}
+                    ) : (
+                      <span className="muted" title="Si sblocca quando la vendita è conclusa o quando il venditore salda la perizia.">🔒 Cashout disponibile dopo la vendita o il saldo della perizia</span>
+                    ))}
                     {!report.cashout && <button className="btn danger" type="button" onClick={() => deleteReport(report.id)}>Elimina</button>}
                   </div>
                 </div>

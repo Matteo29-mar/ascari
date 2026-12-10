@@ -439,7 +439,7 @@ export default function HistoryDetail() {
           </>
         ) : (
           <div style={styles.noInspection}>
-            Nessun resoconto perizia associato a questa vendita.
+            Nessun report perizia associato a questa vendita.
           </div>
         )}
       </section>

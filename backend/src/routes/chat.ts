@@ -33,12 +33,13 @@ function parseChatId(raw: any) {
 }
 
 function getChatCar(chat: any) {
-  return chat?.offer?.car ?? chat?.inspectionRequest?.car ?? null;
+  return chat?.offer?.car ?? chat?.inspectionRequest?.car ?? chat?.transportRequest?.car ?? null;
 }
 
 function getChatKind(chat: any) {
   if (chat?.offerId) return "OFFER";
   if (chat?.inspectionRequestId) return "INSPECTION";
+  if (chat?.transportRequestId) return "TRANSPORT";
   return "GENERIC";
 }
 
@@ -74,6 +75,7 @@ function normalizeChat(chat: any, meId: string) {
     sellerId: chat.sellerId,
     offerId: chat.offerId ?? null,
     inspectionRequestId: chat.inspectionRequestId ?? null,
+    transportRequestId: chat.transportRequestId ?? null,
     kind,
     peer,
     car,
@@ -89,6 +91,15 @@ function normalizeChat(chat: any, meId: string) {
       : null,
     messages: chat.messages ?? [],
     inspectionStatus: chat.inspectionRequest?.status ?? null,
+    transportStatus: chat.transportRequest?.status ?? null,
+    transportRequest: chat.transportRequest ? {
+      id: chat.transportRequest.id,
+      pickupAddress: chat.transportRequest.pickupAddress,
+      deliveryAddress: chat.transportRequest.deliveryAddress,
+      scheduledAt: chat.transportRequest.scheduledAt,
+      feeEur: chat.transportRequest.feeEur,
+      status: chat.transportRequest.status,
+    } : null,
   };
 }
 
@@ -109,6 +120,8 @@ const offerCarSelect = {
   paymentStatus: true,
   isPeriziata: true,
   inspectionFeeEur: true,
+  transportRequested: true,
+  transportFeeEur: true,
 
   marketStatus: true,
   soldAt: true,
@@ -129,6 +142,8 @@ const inspectionCarSelect = {
   marketStatus: true,
   isPeriziata: true,
   inspectionFeeEur: true,
+  transportRequested: true,
+  transportFeeEur: true,
   soldAt: true,
   removalScheduledAt: true,
   visuallyRemovedAt: true,
@@ -179,6 +194,13 @@ router.get("/unread/count", async (req, res) => {
                     paymentStatus: true,
                     visuallyRemovedAt: true,
                   },
+                },
+              },
+            },
+            transportRequest: {
+              include: {
+                car: {
+                  select: { id: true, marketStatus: true, paymentStatus: true, visuallyRemovedAt: true },
                 },
               },
             },
@@ -234,6 +256,11 @@ router.get("/", async (req, res) => {
             car: {
               select: inspectionCarSelect,
             },
+          },
+        },
+        transportRequest: {
+          include: {
+            car: { select: offerCarSelect },
           },
         },
         messages: {
@@ -303,6 +330,12 @@ router.get("/:id", async (req, res) => {
                 user: { select: { id: true, name: true, email: true } },
               },
             },
+          },
+        },
+        transportRequest: {
+          include: {
+            car: { select: offerCarSelect },
+            transporter: { include: { user: { select: { id: true, name: true, email: true } } } },
           },
         },
       },

@@ -51,6 +51,11 @@ async function main() {
   const workbookPath = configuredPath
     ? path.resolve(configuredPath)
     : path.resolve(__dirname, "../data/prezzi-ritiro-arve.xlsx");
+  if (path.basename(workbookPath).toLowerCase() !== "prezzi-ritiro-arve.xlsx") {
+    throw new Error(
+      `Il dataset dealer deve essere backend/data/prezzi-ritiro-arve.xlsx; percorso configurato non valido: ${workbookPath}`
+    );
+  }
 
   if (!fs.existsSync(workbookPath)) {
     throw new Error(

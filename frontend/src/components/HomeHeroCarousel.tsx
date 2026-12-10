@@ -1,4 +1,4 @@
-import React, { useEffect, useState } from "react";
+import React, { useEffect, useRef, useState } from "react";
 
 const slides = [
   {
@@ -25,6 +25,8 @@ const slides = [
 
 export default function HomeHeroCarousel() {
   const [active, setActive] = useState(0);
+  const videoRef = useRef<HTMLVideoElement | null>(null);
+  const activeSlide = slides[active];
 
   useEffect(() => {
     const timer = window.setInterval(() => {
@@ -34,31 +36,44 @@ export default function HomeHeroCarousel() {
     return () => window.clearInterval(timer);
   }, []);
 
+  useEffect(() => {
+    const onVisibilityChange = () => {
+      const video = videoRef.current;
+      if (!video) return;
+
+      if (document.hidden) {
+        video.pause();
+      } else {
+        void video.play().catch(() => undefined);
+      }
+    };
+
+    document.addEventListener("visibilitychange", onVisibilityChange);
+    return () => document.removeEventListener("visibilitychange", onVisibilityChange);
+  }, []);
+
   return (
     <section className="home-hero-carousel">
-      {slides.map((slide, index) => (
-        <div
-          key={slide.video}
-          className={`home-hero-slide ${index === active ? "active" : ""}`}
-        >
-          <video
-            src={slide.video}
-            autoPlay
-            muted
-            loop
-            playsInline
-            className="home-hero-video"
-          />
+      <div className="home-hero-slide active" key={activeSlide.video}>
+        <video
+          ref={videoRef}
+          src={activeSlide.video}
+          autoPlay
+          muted
+          loop
+          playsInline
+          preload="metadata"
+          className="home-hero-video"
+        />
 
-          <div className="home-hero-overlay" />
+        <div className="home-hero-overlay" />
 
-          <div className="home-hero-content">
-            <span className="home-hero-kicker">ASCARI</span>
-            <h1>{slide.title}</h1>
-            <p>{slide.subtitle}</p>
-          </div>
+        <div className="home-hero-content">
+          <span className="home-hero-kicker">ASCARI</span>
+          <h1>{activeSlide.title}</h1>
+          <p>{activeSlide.subtitle}</p>
         </div>
-      ))}
+      </div>
 
       <div className="home-hero-indicators">
         {slides.map((_, index) => (

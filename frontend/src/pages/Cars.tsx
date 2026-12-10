@@ -1,8 +1,8 @@
 // frontend/src/pages/Cars.tsx
 import React, { useEffect, useMemo, useRef, useState } from "react";
-import { Link, useNavigate } from "react-router-dom";
+import { Link, useNavigate, useSearchParams } from "react-router-dom";
 
-import { http, ping } from "../api";
+import { getDealerSavedSearchResults, getDealerSubscription, http, ping } from "../api";
 import Carousel from "../components/Carousel/Carousel";
 import { loadDrafts, removeDraft, DraftCar } from "../../lib/drafts";
 import { useAuth, useClerk } from "@clerk/clerk-react";
@@ -10,6 +10,8 @@ import LikeButton from "../components/LikeButton";
 import SearchBar from "../components/Search/SearchBar";
 import HomeHeroCarousel from "../components/HomeHeroCarousel";
 import ShareButton from "../components/ShareButton/ShareButton";
+import DealerSavedSearchPanel from "../components/DealerSavedSearch/DealerSavedSearchPanel";
+import { useRole } from "../hooks/useRole";
 
 type Car = {
   id: number;
@@ -60,9 +62,11 @@ type SearchFilters = {
   mileageMax?: number;
   horsepowerMin?: number;
   horsepowerMax?: number;
+  priceMin?: number;
+  priceMax?: number;
 };
 
-type ViewMode = "all" | "search" | "filter" | "nearby";
+type ViewMode = "all" | "search" | "filter" | "nearby" | "saved";
 
 function normalizeCarsResponse(payload: any): PaginatedCarsResponse {
   if (Array.isArray(payload)) {
@@ -164,7 +168,15 @@ export default function Cars() {
   const latestRequestRef = useRef(0);
   const didInitialLoadRef = useRef(false);
   const didDraftSyncRef = useRef(false);
+  const loadedSavedSearchRef = useRef<string | null>(null);
   const nav = useNavigate();
+  const [searchParams, setSearchParams] = useSearchParams();
+  const savedSearchParam = searchParams.get("savedSearch");
+  const { role } = useRole();
+  const isDealer = role === "CONCESSIONARIO" || role === "DEALER";
+  const [dealerPremium, setDealerPremium] = useState(false);
+  const [dealerRadius, setDealerRadius] = useState(70);
+  const [activeSavedSearch, setActiveSavedSearch] = useState<any | null>(null);
   const [drafts, setDrafts] = useState<DraftCar[]>([]);
   const [mobileAdvancedOpen, setMobileAdvancedOpen] = useState(false);
 
@@ -175,6 +187,12 @@ export default function Cars() {
 
   const [viewMode, setViewMode] = useState<ViewMode>("all");
   const [activeFilters, setActiveFilters] = useState<SearchFilters>({
+    brands: [],
+    models: [],
+    fuelTypes: [],
+    transmissions: [],
+  });
+  const [dealerDraftFilters, setDealerDraftFilters] = useState<SearchFilters>({
     brands: [],
     models: [],
     fuelTypes: [],
@@ -294,6 +312,8 @@ async function loadAll(nextPage = page, nextPageSize = pageSize) {
         mileageMax: filters.mileageMax,
         horsepowerMin: filters.horsepowerMin,
         horsepowerMax: filters.horsepowerMax,
+        priceMin: filters.priceMin,
+        priceMax: filters.priceMax,
         page: nextPage,
         pageSize: nextPageSize,
       });
@@ -310,6 +330,59 @@ async function loadAll(nextPage = page, nextPageSize = pageSize) {
       console.error("Errore searchAdvanced", e);
       console.error("Backend response:", e?.response?.data);
       setErr(e?.response?.data?.error || e?.message || "Errore filtri");
+      setList([]);
+      setTotal(0);
+      setTotalPages(1);
+    } finally {
+      setLoading(false);
+    }
+  }
+
+  async function runSavedSearch(
+    savedSearchId: string,
+    nextPage = page,
+    nextPageSize = pageSize
+  ) {
+    setErr(null);
+    setLoading(true);
+
+    try {
+      const token = await getToken();
+      if (!token) {
+        setErr("Accedi con l'account concessionaria per aprire questa ricerca Premium.");
+        return;
+      }
+
+      const data = await getDealerSavedSearchResults(
+        savedSearchId,
+        token,
+        nextPage,
+        nextPageSize
+      );
+
+      applyCarsResponse(data);
+      setActiveSavedSearch(data?.search ?? null);
+      if (data?.search) {
+        setDealerRadius(Number(data.search.radiusKm || 70));
+        setActiveFilters({
+          brands: data.search.brands || [],
+          models: data.search.models || [],
+          fuelTypes: data.search.fuelTypes || [],
+          transmissions: data.search.transmissions || [],
+          yearMin: data.search.yearMin ?? undefined,
+          yearMax: data.search.yearMax ?? undefined,
+          mileageMin: data.search.mileageMin ?? undefined,
+          mileageMax: data.search.mileageMax ?? undefined,
+          horsepowerMin: data.search.horsepowerMin ?? undefined,
+          horsepowerMax: data.search.horsepowerMax ?? undefined,
+          priceMin: data.search.priceMin ?? undefined,
+          priceMax: data.search.priceMax ?? undefined,
+        });
+      }
+      setViewMode("saved");
+    } catch (e: any) {
+      console.error("Errore ricerca Premium", e);
+      setErr(e?.response?.data?.error || e?.message || "Errore ricerca Premium");
       setList([]);
       setTotal(0);
       setTotalPages(1);
@@ -376,6 +449,11 @@ async function loadAll(nextPage = page, nextPageSize = pageSize) {
       return;
     }
 
+    if (viewMode === "saved" && activeSavedSearch?.id) {
+      await runSavedSearch(activeSavedSearch.id, nextPage, nextPageSize);
+      return;
+    }
+
     await loadAll(nextPage, nextPageSize);
   }
 
@@ -384,12 +462,28 @@ async function loadAll(nextPage = page, nextPageSize = pageSize) {
     if (didInitialLoadRef.current) return;
 
     didInitialLoadRef.current = true;
-
     setDrafts(loadDrafts());
-    loadAll(1, pageSize);
+
+    // Se il link arriva dall'email Premium, la ricerca viene caricata
+    // dall'effetto dedicato appena l'utente concessionario e autenticato.
+    if (!savedSearchParam) {
+      void loadAll(1, pageSize);
+    } else if (!isSignedIn) {
+      setErr("Accedi con l'account concessionaria per aprire questa ricerca Premium.");
+    }
 
     // eslint-disable-next-line react-hooks/exhaustive-deps
   }, [isLoaded]);
+
+  useEffect(() => {
+    if (!isLoaded || !isSignedIn || !savedSearchParam) return;
+    if (loadedSavedSearchRef.current === savedSearchParam) return;
+
+    loadedSavedSearchRef.current = savedSearchParam;
+    void runSavedSearch(savedSearchParam, 1, pageSize);
+
+    // eslint-disable-next-line react-hooks/exhaustive-deps
+  }, [isLoaded, isSignedIn, savedSearchParam]);
 
   useEffect(() => {
     if (!isLoaded) return;
@@ -424,6 +518,25 @@ async function loadAll(nextPage = page, nextPageSize = pageSize) {
 
     // eslint-disable-next-line react-hooks/exhaustive-deps
   }, [isLoaded, page, pageSize]);
+
+  useEffect(() => {
+    if (!isLoaded || !isSignedIn || !isDealer) {
+      setDealerPremium(false);
+      return;
+    }
+
+    (async () => {
+      try {
+        const token = await getToken();
+        if (!token) return;
+        const data = await getDealerSubscription(token);
+        setDealerPremium(data?.current?.plan === "ADVANCED");
+      } catch (error) {
+        console.error("Errore verifica piano Premium dealer", error);
+        setDealerPremium(false);
+      }
+    })();
+  }, [isLoaded, isSignedIn, isDealer, getToken]);
 
   useEffect(() => {
     if (!isLoaded || !isSignedIn) return;
@@ -495,6 +608,8 @@ async function loadAll(nextPage = page, nextPageSize = pageSize) {
   }, [isLoaded, isSignedIn]);
 
   async function onSearchClick() {
+    setSearchParams({});
+    setActiveSavedSearch(null);
     setMobileAdvancedOpen(false);
     setPos(null);
     setPage(1);
@@ -502,6 +617,8 @@ async function loadAll(nextPage = page, nextPageSize = pageSize) {
   }
 
   async function onAdvancedSearch(filters: SearchFilters) {
+    setSearchParams({});
+    setActiveSavedSearch(null);
     setMobileAdvancedOpen(false);
     setPos(null);
     setQ("");
@@ -510,6 +627,8 @@ async function loadAll(nextPage = page, nextPageSize = pageSize) {
   }
 
   async function nearby() {
+    setSearchParams({});
+    setActiveSavedSearch(null);
     setMobileAdvancedOpen(false);
     setErr(null);
 
@@ -540,6 +659,9 @@ async function loadAll(nextPage = page, nextPageSize = pageSize) {
   }
 
   async function resetAll() {
+    loadedSavedSearchRef.current = null;
+    setSearchParams({});
+    setActiveSavedSearch(null);
     setMobileAdvancedOpen(false);
     setQ("");
     setPos(null);
@@ -552,6 +674,13 @@ async function loadAll(nextPage = page, nextPageSize = pageSize) {
     setViewMode("all");
     setPage(1);
     await loadAll(1, pageSize);
+  }
+
+  async function openSavedSearch(id: string) {
+    loadedSavedSearchRef.current = id;
+    setSearchParams({ savedSearch: id });
+    setPage(1);
+    await runSavedSearch(id, 1, pageSize);
   }
 
   async function changePage(nextPage: number) {
@@ -579,8 +708,9 @@ async function loadAll(nextPage = page, nextPageSize = pageSize) {
     if (q.trim() && viewMode === "search") return `Risultati per “${q}”`;
     if (pos && viewMode === "nearby") return `A ${radius} km dalla tua posizione`;
     if (viewMode === "filter") return "Risultati filtrati";
+    if (viewMode === "saved" && activeSavedSearch) return `Ricerca Premium · ${activeSavedSearch.name}`;
     return "Tutti i modelli";
-  }, [q, pos, radius, viewMode]);
+  }, [q, pos, radius, viewMode, activeSavedSearch]);
 
   function slug(car: Car) {
     return `${car.make}-${car.model}`.toLowerCase().replace(/\s+/g, "-");
@@ -621,6 +751,20 @@ async function loadAll(nextPage = page, nextPageSize = pageSize) {
       <HomeHeroCarousel />
       <h1 className="h1">Auto disponibili</h1>
 
+      {viewMode === "saved" && activeSavedSearch && (
+        <div className="dealer-saved-search-active">
+          <div>
+            <strong>Ricerca Premium attiva: {activeSavedSearch.name}</strong>
+            <span>
+              {activeSavedSearch.radiusKm} km dalla sede della concessionaria
+              {activeSavedSearch.priceMax != null ? ` · max €${Number(activeSavedSearch.priceMax).toLocaleString("it-IT")}` : ""}
+              {activeSavedSearch.mileageMax != null ? ` · max ${Number(activeSavedSearch.mileageMax).toLocaleString("it-IT")} km` : ""}
+            </span>
+          </div>
+          <button className="btn secondary" type="button" onClick={resetAll}>Rimuovi filtro</button>
+        </div>
+      )}
+
       <div className="cars-controls-stack" id="filtri">
         <span id="marchi-modelli" className="ascari-anchor-target" aria-hidden="true" />
         <div
@@ -635,7 +779,19 @@ async function loadAll(nextPage = page, nextPageSize = pageSize) {
             onSearch={(filters) => {
               onAdvancedSearch(filters);
             }}
+            showDealerRadius={isDealer && dealerPremium}
+            dealerRadiusKm={dealerRadius}
+            onDealerRadiusChange={setDealerRadius}
+            onFiltersChange={setDealerDraftFilters}
           />
+
+          {isDealer && dealerPremium && (
+            <DealerSavedSearchPanel
+              filters={dealerDraftFilters}
+              radiusKm={dealerRadius}
+              onOpenSearch={openSavedSearch}
+            />
+          )}
         </div>
 
         <div className="cars-new-car-cta">

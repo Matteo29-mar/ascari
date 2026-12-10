@@ -1,12 +1,13 @@
 // frontend/src/pages/History.tsx
 
 import React, { useEffect, useMemo, useState } from "react";
-import { Link } from "react-router-dom";
+import { Link, useSearchParams } from "react-router-dom";
 import { useAuth } from "@clerk/clerk-react";
 import { http } from "../api";
 import AscariPopup from "../components/AscariPopup";
 
 type HistoryRole = "SOLD" | "BOUGHT";
+type IncompleteItem = { id: number; amountEur: number; status: string; car: { make: string; model: string; year: number; coverUrl?: string | null }; inspector: { name?: string | null; email: string } };
 
 type HistoryItem = {
   id: number;
@@ -75,10 +76,12 @@ function getCoverUrl(item: HistoryItem) {
 
 export default function History() {
   const { getToken, isLoaded, isSignedIn } = useAuth();
+  const [searchParams, setSearchParams] = useSearchParams();
 
   const [items, setItems] = useState<HistoryItem[]>([]);
+  const [incomplete, setIncomplete] = useState<IncompleteItem[]>([]);
   const [loading, setLoading] = useState(true);
-  const [filter, setFilter] = useState<"ALL" | HistoryRole>("ALL");
+  const [filter, setFilter] = useState<"ALL" | HistoryRole | "INCOMPLETE">("ALL");
 
   const [popup, setPopup] = useState<{
     open: boolean;
@@ -107,6 +110,7 @@ export default function History() {
       const history = Array.isArray(payload) ? payload : payload?.history;
 
       setItems(Array.isArray(history) ? history : []);
+      setIncomplete(Array.isArray(payload?.incomplete) ? payload.incomplete : []);
     } catch (err: any) {
       console.error("Errore caricamento storico:", err);
 
@@ -129,10 +133,40 @@ export default function History() {
     // eslint-disable-next-line react-hooks/exhaustive-deps
   }, [isLoaded, isSignedIn]);
 
+  useEffect(() => {
+    const sessionId = searchParams.get("session_id");
+    if (searchParams.get("inspection_payment") !== "success" || !sessionId || !isSignedIn) return;
+    (async () => {
+      try {
+        const token = await getToken();
+        const { data } = await http.get(`/stripe/inspection-payments/${encodeURIComponent(sessionId)}`, { headers: { Authorization: `Bearer ${token}` } });
+        setPopup({ open: true, title: data?.paid ? "Pagamento completato" : "Pagamento in verifica", message: data?.paid ? "La perizia è stata saldata e il cashout del periziatore è sbloccato." : "Stripe sta ancora confermando il pagamento. Ricarica lo storico tra poco.", variant: data?.paid ? "success" : "info" });
+        setSearchParams((current) => { const next = new URLSearchParams(current); next.delete("inspection_payment"); next.delete("session_id"); return next; }, { replace: true });
+        if (data?.paid) {
+          await loadHistory();
+          window.setTimeout(() => window.location.assign("/history"), 1200);
+        }
+      } catch (error: any) {
+        setPopup({ open: true, title: "Verifica pagamento", message: error?.response?.data?.error || "Non è stato possibile verificare il pagamento.", variant: "error" });
+      }
+    })();
+  }, [searchParams, setSearchParams, isSignedIn, getToken]);
+
   const filteredItems = useMemo(() => {
-    if (filter === "ALL") return items;
+    if (filter === "ALL" || filter === "INCOMPLETE") return items;
     return items.filter((item) => item.role === filter);
   }, [items, filter]);
+
+  async function payInspection(requestId: number) {
+    try {
+      const token = await getToken();
+      const { data } = await http.post(`/stripe/inspection-requests/${requestId}/checkout`, {}, { headers: { Authorization: `Bearer ${token}` } });
+      if (data?.url) window.location.assign(data.url);
+      else if (data?.paid) { setPopup({ open: true, title: "Perizia già saldata", message: "Il pagamento risulta completato.", variant: "success" }); await loadHistory(); }
+    } catch (error: any) {
+      setPopup({ open: true, title: "Pagamento non avviato", message: error?.response?.data?.error || "Impossibile aprire Stripe.", variant: "error" });
+    }
+  }
 
   return (
     <div style={styles.page}>
@@ -156,6 +190,10 @@ export default function History() {
             }}
           >
             Tutto
+          </button>
+
+          <button type="button" onClick={() => setFilter("INCOMPLETE")} style={{ ...styles.filterButton, ...(filter === "INCOMPLETE" ? styles.filterButtonActive : {}) }}>
+            Incomplete
           </button>
 
           <button
@@ -187,6 +225,17 @@ export default function History() {
           <h3 style={styles.emptyTitle}>Caricamento storico...</h3>
           <p style={styles.emptyText}>Sto recuperando le operazioni concluse.</p>
         </div>
+      ) : filter === "INCOMPLETE" ? (
+        incomplete.length === 0 ? (
+          <div style={styles.emptyCard}><h3 style={styles.emptyTitle}>Nessuna perizia da saldare</h3><p style={styles.emptyText}>Le perizie completate senza vendita conclusa compariranno qui.</p></div>
+        ) : (
+          <div style={styles.grid}>{incomplete.map((item) => (
+            <article key={item.id} style={styles.card}>
+              <div style={styles.imageWrap}>{item.car.coverUrl ? <img src={item.car.coverUrl} alt={`${item.car.make} ${item.car.model}`} style={styles.image} /> : <div style={styles.noImage}>ASCARI</div>}<span style={{ ...styles.badge, ...styles.badgeBought }}>DA SALDARE</span></div>
+              <div style={styles.cardBody}><h2 style={styles.carTitle}>{item.car.make} {item.car.model} · {item.car.year}</h2><p style={styles.carMeta}>Periziatore: {item.inspector.name || item.inspector.email}<br />{item.inspector.email}</p><div style={styles.footer}><strong>{formatEuro(item.amountEur)}</strong><button className="btn" type="button" onClick={() => payInspection(item.id)}>Paga perizia</button></div></div>
+            </article>
+          ))}</div>
+        )
       ) : filteredItems.length === 0 ? (
         <div style={styles.emptyCard}>
           <h3 style={styles.emptyTitle}>Nessuno storico disponibile</h3>

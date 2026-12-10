@@ -36,6 +36,8 @@ type CarPin = {
   } | null;
 };
 
+type InspectorPin = { latitude: number; longitude: number };
+
 const MILAN = { lat: 45.4642, lng: 9.19 };
 const MOBILE_BREAKPOINT = 640;
 
@@ -106,6 +108,7 @@ export default function ExploreMap() {
   const [mileageMax, setMileageMax] = useState<number | "">("");
 
   const [cars, setCars] = useState<CarPin[]>([]);
+  const [inspectorPins, setInspectorPins] = useState<InspectorPin[]>([]);
   const [selected, setSelected] = useState<CarPin | null>(null);
 
   const [isMobile, setIsMobile] = useState(() =>
@@ -230,6 +233,19 @@ export default function ExploreMap() {
       if (mileageMax !== "") params.mileageMax = mileageMax;
 
       const { data } = await http.get("/cars/nearby", { params });
+      try {
+        const { data: inspectorData } = await http.get("/inspector/map");
+        const safeInspectorPins = (Array.isArray(inspectorData?.items) ? inspectorData.items : [])
+          .map((item: any) => {
+            const point = getValidLatLng(item.latitude, item.longitude);
+            return point ? { latitude: point.lat, longitude: point.lng } : null;
+          })
+          .filter((point: InspectorPin | null): point is InspectorPin => point !== null);
+        setInspectorPins(safeInspectorPins);
+      } catch (inspectorError) {
+        console.error("Errore caricamento punti periziatori", inspectorError);
+        setInspectorPins([]);
+      }
 
       const loadedCars = Array.isArray(data)
         ? data
@@ -397,6 +413,7 @@ export default function ExploreMap() {
               <div className="explore-map-toolbar-legend" aria-label="Legenda venditori">
                 <span><i className="explore-legend-dot private" /> Privati</span>
                 <span><i className="explore-legend-dot dealer" /> Concessionarie</span>
+                <span><i className="explore-legend-dot inspector" /> Periziatori</span>
               </div>
 
               <div className="explore-geocoder-wrap">
@@ -509,6 +526,11 @@ export default function ExploreMap() {
         mapStyle={mapStyle}
         style={{ width: "100%", height: "100%" }}
       >
+        {inspectorPins.map((point, index) => (
+          <Marker key={`inspector-${index}`} latitude={point.latitude} longitude={point.longitude} anchor="center">
+            <span aria-label="Periziatore" title="Periziatore" style={{ display: 'block', width: 15, height: 15, borderRadius: 999, border: '2px solid white', background: '#3b82f6', boxShadow: '0 6px 18px rgba(0,0,0,0.35)', pointerEvents: 'none' }} />
+          </Marker>
+        ))}
         {filteredCars.map((c) => (
           <Marker
             key={c.id}

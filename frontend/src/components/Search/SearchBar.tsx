@@ -1,4 +1,4 @@
-import React, { useMemo, useState } from "react";
+import React, { useEffect, useMemo, useState } from "react";
 import "./search.css";
 import {
   CAR_BRANDS,
@@ -26,12 +26,29 @@ type SearchFilters = {
   mileageMax?: number;
   horsepowerMin?: number;
   horsepowerMax?: number;
+  priceMin?: number;
+  priceMax?: number;
 };
+
+function toOptionalNumber(value: string): number | undefined {
+  const trimmed = value.trim();
+  if (!trimmed) return undefined;
+  const n = Number(trimmed);
+  return Number.isFinite(n) ? n : undefined;
+}
 
 export default function SearchBar({
   onSearch,
+  showDealerRadius = false,
+  dealerRadiusKm = 70,
+  onDealerRadiusChange,
+  onFiltersChange,
 }: {
   onSearch: (filters: SearchFilters) => void;
+  showDealerRadius?: boolean;
+  dealerRadiusKm?: number;
+  onDealerRadiusChange?: (radiusKm: number) => void;
+  onFiltersChange?: (filters: SearchFilters) => void;
 }) {
   const [isOpen, setIsOpen] = useState(false);
 
@@ -48,6 +65,9 @@ export default function SearchBar({
 
   const [horsepowerMin, setHorsepowerMin] = useState("");
   const [horsepowerMax, setHorsepowerMax] = useState("");
+
+  const [priceMin, setPriceMin] = useState("");
+  const [priceMax, setPriceMax] = useState("");
 
   const availableModels = useMemo(() => {
     const models = brands
@@ -99,12 +119,36 @@ export default function SearchBar({
     );
   };
 
-  const toOptionalNumber = (value: string): number | undefined => {
-    const trimmed = value.trim();
-    if (!trimmed) return undefined;
-    const n = Number(trimmed);
-    return Number.isFinite(n) ? n : undefined;
-  };
+  useEffect(() => {
+    onFiltersChange?.({
+      brands: selectedBrands,
+      models: selectedModels,
+      fuelTypes: selectedFuelTypes,
+      transmissions: selectedTransmissions,
+      yearMin: toOptionalNumber(yearMin),
+      yearMax: toOptionalNumber(yearMax),
+      mileageMin: toOptionalNumber(mileageMin),
+      mileageMax: toOptionalNumber(mileageMax),
+      horsepowerMin: toOptionalNumber(horsepowerMin),
+      horsepowerMax: toOptionalNumber(horsepowerMax),
+      priceMin: toOptionalNumber(priceMin),
+      priceMax: toOptionalNumber(priceMax),
+    });
+  }, [
+    selectedBrands,
+    selectedModels,
+    selectedFuelTypes,
+    selectedTransmissions,
+    yearMin,
+    yearMax,
+    mileageMin,
+    mileageMax,
+    horsepowerMin,
+    horsepowerMax,
+    priceMin,
+    priceMax,
+    onFiltersChange,
+  ]);
 
   const search = () => {
     onSearch({
@@ -118,6 +162,8 @@ export default function SearchBar({
       mileageMax: toOptionalNumber(mileageMax),
       horsepowerMin: toOptionalNumber(horsepowerMin),
       horsepowerMax: toOptionalNumber(horsepowerMax),
+      priceMin: toOptionalNumber(priceMin),
+      priceMax: toOptionalNumber(priceMax),
     });
   };
 
@@ -132,6 +178,8 @@ export default function SearchBar({
     setMileageMax("");
     setHorsepowerMin("");
     setHorsepowerMax("");
+    setPriceMin("");
+    setPriceMax("");
 
     onSearch({
       brands: [],
@@ -311,6 +359,64 @@ export default function SearchBar({
                 </div>
               </div>
             </section>
+
+            {showDealerRadius && (
+              <section className="spec-card">
+                <div className="spec-card-header">
+                  <span className="spec-card-icon">€</span>
+                  <h3>Prezzo</h3>
+                </div>
+
+                <div className="range-grid">
+                  <div className="range-field">
+                    <label>Da</label>
+                    <input
+                      type="number"
+                      inputMode="numeric"
+                      min={0}
+                      placeholder="Es. 50000"
+                      value={priceMin}
+                      onChange={(e) => setPriceMin(e.target.value)}
+                    />
+                  </div>
+
+                  <div className="range-field">
+                    <label>A</label>
+                    <input
+                      type="number"
+                      inputMode="numeric"
+                      min={0}
+                      placeholder="Es. 150000"
+                      value={priceMax}
+                      onChange={(e) => setPriceMax(e.target.value)}
+                    />
+                  </div>
+                </div>
+              </section>
+            )}
+
+            {showDealerRadius && (
+              <section className="spec-card dealer-radius-filter">
+                <div className="spec-card-header">
+                  <span className="spec-card-icon">◎</span>
+                  <h3>Raggio concessionaria</h3>
+                </div>
+                <p className="muted" style={{ marginTop: 0 }}>
+                  Il centro è la sede salvata nel profilo concessionaria.
+                </p>
+                <div className="range-field">
+                  <label>Km</label>
+                  <select
+                    value={dealerRadiusKm}
+                    onChange={(e) => onDealerRadiusChange?.(Number(e.target.value))}
+                  >
+                    {[25, 50, 70, 100, 150, 200, 300].map((km) => (
+                      <option key={km} value={km}>{km} km</option>
+                    ))}
+                  </select>
+                </div>
+              </section>
+            )}
           </div>
 
           <div className="search-actions-centered">

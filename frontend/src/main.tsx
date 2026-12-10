@@ -27,11 +27,14 @@ import CarNew from "./pages/CarNew";
 import CarEdit from "./pages/CarEdit";
 import OffersReceived from "./pages/OffersReceived";
 import ChatList from "./pages/ChatList";
-import ChatPage from "./pages/Chat";
-import ExploreMap from "./pages/ExploreMap";
 
 import InspectorRegister from "./pages/InspectorRegister";
 import InspectorDashboard from "./pages/InspectorDashboard";
+import TransporterRegister from "./pages/TransporterRegister";
+import TransporterDashboard from "./pages/TransporterDashboard";
+import TransporterWorkshop from "./pages/TransporterWorkshop";
+import TransportDocuments from "./pages/TransportDocuments";
+import TransporterPayments from "./pages/TransporterPayments";
 import InspectorWorkshop from "./pages/InspectorWorkshop";
 import InspectorReport from "./pages/InspectorReport";
 import InspectorReportDetail from "./pages/InspectorReportDetail";
@@ -58,6 +61,14 @@ import {
   getDealerSubscription,
   registerDealerDevice,
 } from "./api";
+
+// Route pesanti caricate solo quando servono: evita Stripe.js e Mapbox nella home.
+const ChatPage = React.lazy(() => import("./pages/Chat"));
+const ExploreMap = React.lazy(() => import("./pages/ExploreMap"));
+
+function RouteLoader({ label = "Caricamento…" }: { label?: string }) {
+  return <div className="container">{label}</div>;
+}
 
 type StripeAccountStatus = {
   accountId?: string | null;
@@ -122,6 +133,14 @@ function SeiAltroMenu({
             }}
           >
             Periziatore
+          </button>
+          <button
+            className={`btn-link ${mobile ? "nav-mobile-link" : ""}`}
+            type="button"
+            style={{ width: "100%", textAlign: "left", padding: mobile ? "12px 14px" : "10px 10px" }}
+            onClick={() => { setOpen(false); onNavigate?.(); nav("/transporter/register"); }}
+          >
+            Trasportatore
           </button>
           <button
             className={`btn-link ${mobile ? "nav-mobile-link" : ""}`}
@@ -378,7 +397,7 @@ function PaymentsPage() {
 }
 
 function Layout({ children }: { children: React.ReactNode }) {
-  const { isSignedIn, getToken } = useClerkAuth();
+  const { isSignedIn, isLoaded: authLoaded, getToken } = useClerkAuth();
   const { openSignIn } = useClerk();
   const nav = useNavigate();
   const location = useLocation();
@@ -386,8 +405,9 @@ function Layout({ children }: { children: React.ReactNode }) {
   const { pendingCount } = useOffers();
   const { theme, toggleTheme } = useTheme();
 
-  const { role, isLoaded: roleLoaded } = useRole();
+  const { role, accountStatus, isLoaded: roleLoaded } = useRole();
   const isInspector = role === "PERIZIATORE";
+  const isTransporter = role === "TRASPORTATORE";
   const isDealer = role === "CONCESSIONARIO";
 
   const [mobileMenuOpen, setMobileMenuOpen] = useState(false);
@@ -441,13 +461,18 @@ function Layout({ children }: { children: React.ReactNode }) {
       return;
     }
 
-    loadUnreadChatCount();
+    const refreshWhenVisible = () => {
+      if (document.visibilityState !== "hidden") void loadUnreadChatCount();
+    };
+    refreshWhenVisible();
 
-    const interval = window.setInterval(() => {
-      loadUnreadChatCount();
-    }, 5000);
-
-    return () => window.clearInterval(interval);
+    const interval = window.setInterval(refreshWhenVisible, 5000);
+    // Al ritorno sulla scheda aggiorna subito il badge senza richieste in background.
+    document.addEventListener("visibilitychange", refreshWhenVisible);
+    return () => {
+      window.clearInterval(interval);
+      document.removeEventListener("visibilitychange", refreshWhenVisible);
+    };
   }, [isSignedIn, loadUnreadChatCount]);
 
   useEffect(() => {
@@ -507,7 +532,10 @@ function Layout({ children }: { children: React.ReactNode }) {
     };
   }, [isSignedIn, isDealer, getToken, location.pathname, nav]);
 
-  if (isSignedIn && !roleLoaded) return <div className="container">Loading…</div>;
+  if (!authLoaded || (isSignedIn && !roleLoaded)) return <RouteLoader />;
+  if (isSignedIn && isInspector && ["/cars", "/login", "/register", "/inspector/register"].includes(location.pathname)) {
+    return <Navigate to="/inspector/workshop#calendario" replace />;
+  }
 
   const goToMyGarage = () => {
     if (!isSignedIn) {
@@ -593,7 +621,7 @@ function Layout({ children }: { children: React.ReactNode }) {
         </Link>
       )}
 
-      {isSignedIn && !isDealer && (
+      {isSignedIn && !isDealer && !isTransporter && (
         <SeiAltroMenu mobile={mobile} onNavigate={mobile ? closeMobileMenu : undefined} />
       )}
     </>
@@ -615,7 +643,7 @@ function Layout({ children }: { children: React.ReactNode }) {
         className={mobile ? "nav-mobile-link" : "btn-link"}
         onClick={() => {
           if (mobile) closeMobileMenu();
-          nav("/inspector/workshop");
+          nav("/inspector/workshop#dati-officina");
         }}
       >
         Mia officina
@@ -637,7 +665,7 @@ function Layout({ children }: { children: React.ReactNode }) {
           nav("/inspector/report");
         }}
       >
-        Resoconto
+        Report
       </button>
 
 {/*       <button
@@ -652,12 +680,36 @@ function Layout({ children }: { children: React.ReactNode }) {
     </>
   );
 
+  const renderTransporterNav = (mobile = false) => (
+    <>
+      <button className={mobile ? "nav-mobile-link" : "btn-link"} onClick={() => { if (mobile) closeMobileMenu(); nav("/transporter"); }}>Trasporti ricevuti</button>
+      <button className={mobile ? "nav-mobile-link" : "btn-link"} onClick={() => { if (mobile) closeMobileMenu(); nav("/transporter/workshop"); }}>La mia attività</button>
+      <Link to="/transporter/chat" className={mobile ? "nav-mobile-link nav-mobile-link-badge" : "nav-link-badge"} onClick={mobile ? closeMobileMenu : undefined}><span>Chat</span>{unreadChatCount > 0 && <span className="nav-pill">{unreadChatCount}</span>}</Link>
+      <button className={mobile ? "nav-mobile-link" : "btn-link"} onClick={() => { if (mobile) closeMobileMenu(); nav("/transporter/documents"); }}>Documenti</button>
+      <button className={mobile ? "nav-mobile-link" : "btn-link"} onClick={() => { if (mobile) closeMobileMenu(); nav("/transporter/payments"); }}>Resoconto</button>
+    </>
+  );
+
+  if (roleLoaded && accountStatus !== "ACTIVE" && !location.pathname.startsWith("/history")) {
+    return <Navigate to="/history" replace />;
+  }
+  if (roleLoaded && accountStatus !== "ACTIVE" && location.pathname.startsWith("/history")) {
+    return <div style={{ minHeight: "100vh", padding: 18, background: "var(--bg)" }}>
+      <div className="card" style={{ maxWidth: 760, margin: "24px auto 18px" }}><div className="card-body">
+        <h2>Account sospeso per saldo perizia</h2>
+        <p className="muted">Per riattivare l’account completa il pagamento nella scheda Incomplete qui sotto.</p>
+        <strong>Stato: {accountStatus === "QUARANTINE" ? "Quarantena" : accountStatus === "BLOCKED" ? "Bloccato" : "Disattivato"}</strong>
+      </div></div>
+      {children}
+    </div>;
+  }
+
   return (
     <>
       <nav className="nav">
         <div className="nav-inner container">
           <div className="nav-left">
-            <Link to={isInspector ? "/inspector" : "/cars"} className="brand brand-link">
+            <Link to={isInspector ? "/inspector/workshop#calendario" : isTransporter ? "/transporter" : "/cars"} className="brand brand-link">
               <img
                 src={theme === "dark" ? "/logos/logocut.png" : "/logos/logocut-dark.png"}
                 alt="Ascari Logo"
@@ -679,7 +731,7 @@ function Layout({ children }: { children: React.ReactNode }) {
 
           <div className="nav-desktop">
             <div className="nav-links">
-              {!isInspector ? renderStandardNav(false) : renderInspectorNav(false)}
+              {isInspector ? renderInspectorNav(false) : isTransporter ? renderTransporterNav(false) : renderStandardNav(false)}
             </div>
 
             <div className="nav-auth">
@@ -711,7 +763,7 @@ function Layout({ children }: { children: React.ReactNode }) {
             <div className="nav-mobile-overlay" onClick={closeMobileMenu} />
             <div className="nav-mobile-panel">
               <div className="nav-mobile-panel-inner">
-                {!isInspector ? renderStandardNav(true) : renderInspectorNav(true)}
+                {isInspector ? renderInspectorNav(true) : isTransporter ? renderTransporterNav(true) : renderStandardNav(true)}
 
                 <div className="nav-mobile-auth-block">
                   <AuthButtons />
@@ -742,6 +794,22 @@ function RequireAuth({ children }: { children: React.ReactNode }) {
   return <>{children}</>;
 }
 
+// L'archivio documenti è una sezione del ruolo TRASPORTATORE.
+// Questo controllo è di navigazione; le autorizzazioni ai dati restano sul backend.
+function RequireTransporter({ children }: { children: React.ReactNode }) {
+  const { role, isLoaded } = useRole();
+  if (!isLoaded) return <div className="container">Caricamento…</div>;
+  if (role !== "TRASPORTATORE") return <Navigate to="/cars" replace />;
+  return <>{children}</>;
+}
+
+function RequireDealer({ children }: { children: React.ReactNode }) {
+  const { role, isLoaded } = useRole();
+  if (!isLoaded) return <div className="container">Caricamento…</div>;
+  if (role !== "CONCESSIONARIO") return <Navigate to="/cars" replace />;
+  return <>{children}</>;
+}
+
 function HomeRedirect() {
   const { isSignedIn, isLoaded } = useClerkAuth();
   const { role, isLoaded: roleLoaded } = useRole();
@@ -752,7 +820,8 @@ function HomeRedirect() {
 
   if (!isSignedIn) return <Navigate to="/cars" replace />;
 
-  if (role === "PERIZIATORE") return <Navigate to="/inspector" replace />;
+  if (role === "PERIZIATORE") return <Navigate to="/inspector/workshop#calendario" replace />;
+  if (role === "TRASPORTATORE") return <Navigate to="/transporter" replace />;
   return <Navigate to="/cars" replace />;
 }
 
@@ -892,11 +961,13 @@ function AppRoutes() {
           element={
             <Layout>
               <RequireAuth>
-                <ChatPage />
+                <React.Suspense fallback={<RouteLoader label="Caricamento chat…" />}><ChatPage /></React.Suspense>
               </RequireAuth>
             </Layout>
           }
         />
+
+        <Route path="/transport-documents" element={<Navigate to="/transporter/documents" replace />} />
 
         <Route
           path="/payments"
@@ -935,7 +1006,7 @@ function AppRoutes() {
           path="/explore"
           element={
             <Layout>
-              <ExploreMap />
+              <React.Suspense fallback={<RouteLoader label="Caricamento mappa…" />}><ExploreMap /></React.Suspense>
             </Layout>
           }
         />
@@ -963,6 +1034,19 @@ function AppRoutes() {
         />
 
         <Route
+          path="/dealer/arve-calculator"
+          element={
+            <Layout>
+              <RequireAuth>
+                <RequireDealer>
+                  <CarNew valuationOnly />
+                </RequireDealer>
+              </RequireAuth>
+            </Layout>
+          }
+        />
+
+        <Route
           path="/dealer/plans"
           element={
             <Layout>
@@ -981,6 +1065,14 @@ function AppRoutes() {
             </Layout>
           }
         />
+
+        <Route path="/transporter/register" element={<Layout><RequireAuth><TransporterRegister /></RequireAuth></Layout>} />
+        <Route path="/transporter" element={<Layout><RequireAuth><TransporterDashboard /></RequireAuth></Layout>} />
+        <Route path="/transporter/workshop" element={<Layout><RequireAuth><TransporterWorkshop /></RequireAuth></Layout>} />
+        <Route path="/transporter/documents" element={<Layout><RequireAuth><RequireTransporter><TransportDocuments /></RequireTransporter></RequireAuth></Layout>} />
+        <Route path="/transporter/payments" element={<Layout><RequireAuth><TransporterPayments /></RequireAuth></Layout>} />
+        <Route path="/transporter/chat" element={<Layout><RequireAuth><ChatList /></RequireAuth></Layout>} />
+        <Route path="/transporter/chat/:id" element={<Layout><RequireAuth><React.Suspense fallback={<RouteLoader label="Caricamento chat…" />}><ChatPage /></React.Suspense></RequireAuth></Layout>} />
 
         <Route
           path="/inspector/register"
@@ -1031,7 +1123,7 @@ function AppRoutes() {
           element={
             <Layout>
               <RequireAuth>
-                <ChatPage />
+                <React.Suspense fallback={<RouteLoader label="Caricamento chat…" />}><ChatPage /></React.Suspense>
               </RequireAuth>
             </Layout>
           }

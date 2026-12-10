@@ -13,6 +13,7 @@ type InspectionRating = {
 };
 
 type ReportDetail = {
+  externalPdf?: { fileName: string } | null;
   id: number;
   title?: string | null;
   overallStatus?: string | null;
@@ -118,7 +119,7 @@ export default function InspectorReportDetail() {
       const url = URL.createObjectURL(blob);
       const a = document.createElement("a");
       a.href = url;
-      a.download = `resoconto-${id}.pdf`;
+      a.download = `report-${id}.pdf`;
       document.body.appendChild(a);
       a.click();
       a.remove();
@@ -136,7 +137,7 @@ export default function InspectorReportDetail() {
         const { data } = await http.get(`/inspection-reports/${id}`, { headers });
         setReport(data?.report ?? null);
       } catch (e: any) {
-        alert(e?.response?.data?.error ?? e?.message ?? "Errore caricamento resoconto");
+        alert(e?.response?.data?.error ?? e?.message ?? "Errore caricamento report");
       } finally {
         setLoading(false);
       }
@@ -153,7 +154,7 @@ export default function InspectorReportDetail() {
   }, [report]);
 
   if (loading) return <div className="container">Caricamento…</div>;
-  if (!report) return <div className="container">Resoconto non trovato.</div>;
+  if (!report) return <div className="container">Report non trovato.</div>;
 
   const hasVisualRatings = (report.ratings?.length || 0) > 0;
 
@@ -162,7 +163,7 @@ export default function InspectorReportDetail() {
       <div className="inspection-report-heading">
         <div>
           <span className="dealer-profile-kicker">PERIZIA #{report.id}</span>
-          <h1>{report.title || "Resoconto perizia"}</h1>
+          <h1>{report.title || "Report perizia"}</h1>
           <p className="muted">{report.car?.make} {report.car?.model} ({report.car?.year})</p>
         </div>
         <div className="inspection-form-actions">
@@ -174,8 +175,11 @@ export default function InspectorReportDetail() {
       <section className="card inspection-detail-card">
         {report.car?.coverUrl && <img src={report.car.coverUrl} alt="Auto periziata" className="inspection-detail-cover" />}
         <div className="card-body">
+          {report.externalPdf && (
+            <p className="inspection-file-name"><strong>PDF esterno</strong> · {report.externalPdf.fileName}</p>
+          )}
           <div className="inspection-detail-meta-grid">
-            <div>
+            {!report.externalPdf && <div>
               <InfoRow label="Esito generale" value={report.overallStatus} />
               <InfoRow label="Targa" value={report.plate} />
               <InfoRow label="VIN" value={report.vin} />
@@ -183,7 +187,7 @@ export default function InspectorReportDetail() {
               <InfoRow label="Data perizia" value={report.inspectionDate ? new Date(report.inspectionDate).toLocaleString("it-IT") : "-"} />
               <InfoRow label="Luogo" value={report.location} />
               <InfoRow label="Valore stimato" value={report.estimatedValue != null ? `${report.estimatedValue} €` : "-"} />
-            </div>
+            </div>}
             <div>
               <InfoRow label="Periziatore" value={report.inspectorUser?.name || "-"} />
               <InfoRow label="Email periziatore" value={report.inspectorUser?.email || "-"} />
@@ -194,7 +198,7 @@ export default function InspectorReportDetail() {
             </div>
           </div>
 
-          {hasVisualRatings ? (
+          {!report.externalPdf && (hasVisualRatings ? (
             <div className="inspection-detail-ratings">
               <h2>Valutazione visuale</h2>
               <div className="inspection-detail-category-grid">
@@ -227,12 +231,12 @@ export default function InspectorReportDetail() {
               <NoteBlock title="Test drive" value={report.testDriveNotes} />
               <NoteBlock title="Difetti riscontrati" value={report.defectsFound} />
             </div>
-          )}
+          ))}
 
-          <div className="inspection-detail-opinions">
+          {!report.externalPdf && <div className="inspection-detail-opinions">
             <NoteBlock title="Parere finale" value={report.finalOpinion} />
             {report.valuationOpinion && <NoteBlock title="Parere sulla valutazione dell'auto" value={report.valuationOpinion} />}
-          </div>
+          </div>}
         </div>
       </section>
     </div>

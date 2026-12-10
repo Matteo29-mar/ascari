@@ -1,4 +1,5 @@
 import { Router } from "express";
+import { getDealerPlanState } from "../services/dealerSubscriptionService";
 import { prisma } from "../prisma";
 import { getAuth } from "@clerk/express";
 import { ensureUserInDb } from "../lib/authUser";
@@ -39,15 +40,7 @@ router.post("/", async (req, res) => {
     const [car, buyerDealerProfile] = await Promise.all([
       prisma.car.findUnique({
         where: { id: Number(carId) },
-        include: {
-          owner: true,
-          arvePricingAnalysis: {
-            select: {
-              userDecision: true,
-              dealerPurchasePrice: true,
-            },
-          },
-        },
+        include: { owner: true },
       }),
       prisma.dealerProfile.findUnique({
         where: { userId: buyer.id },
@@ -58,6 +51,11 @@ router.post("/", async (req, res) => {
     if (!car) {
       return res.status(404).json({ error: "Auto non trovata" });
     }
+
+    const audienceMatches = buyerDealerProfile
+      ? car.audience === "DEALERS" || car.audience === "BOTH"
+      : car.audience === "PRIVATE" || car.audience === "BOTH";
+    if (!audienceMatches) return res.status(404).json({ error: "Auto non trovata" });
 
     if (!isCarAvailable(car)) {
       return res.status(400).json({
@@ -73,22 +71,28 @@ router.post("/", async (req, res) => {
       });
     }
 
-    const dealerArveActive =
-      Boolean(buyerDealerProfile) &&
-      car.arvePricingAnalysis?.userDecision === "ACCEPTED" &&
-      Number(car.arvePricingAnalysis?.dealerPurchasePrice) > 0;
+    if (buyerDealerProfile) {
+      const sellerDealer = await prisma.dealerProfile.findUnique({
+        where: { userId: car.ownerId },
+        select: { id: true },
+      });
+      if (sellerDealer) {
+        const sellerPlan = await getDealerPlanState(car.ownerId, { reconcile: false });
+        if (sellerPlan.plan === "STARTER") {
+          return res.status(403).json({
+            code: "DEALER_B2B_NOT_INCLUDED",
+            error: "Il piano STARTER consente le vendite ai privati. Le offerte tra concessionarie sono incluse in MIDDLE e ADVANCED.",
+          });
+        }
+      }
+    }
 
-    const acceptedAmounts = dealerArveActive
-      ? [Number(car.arvePricingAnalysis?.dealerPurchasePrice)]
-      : [car.offerPrice1, car.offerPrice2, car.offerPrice3].filter(
-          (v): v is number => typeof v === "number"
-        );
+    const acceptedAmounts = [car.offerPrice1, car.offerPrice2, car.offerPrice3]
+      .filter((v): v is number => typeof v === "number");
 
     if (!acceptedAmounts.includes(Number(amount))) {
       return res.status(400).json({
-        error: dealerArveActive
-          ? "Prezzo non valido. Come concessionario devi usare il prezzo di ritiro ARVE disponibile."
-          : "Prezzo non valido. Devi scegliere una delle 3 offerte disponibili.",
+        error: "Prezzo non valido. Devi scegliere una delle 3 offerte disponibili.",
       });
     }
 
@@ -125,7 +129,7 @@ router.post("/", async (req, res) => {
       metadata: {
         offerId: offer.id,
         buyerType: buyerDealerProfile ? "DEALER" : "PRIVATE",
-        pricingView: dealerArveActive ? "DEALER_ARVE" : "STANDARD",
+        pricingView: "STANDARD",
       },
       occurredAt: offer.createdAt,
     });

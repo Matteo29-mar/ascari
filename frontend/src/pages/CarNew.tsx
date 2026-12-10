@@ -1,6 +1,6 @@
 import React, { useEffect, useRef, useState, useMemo } from 'react';
 import { useNavigate, useSearchParams } from 'react-router-dom';
-import { analyzeCarWithArve, http, saveArvePricingDecision } from '../api';
+import { analyzeCarWithArve, http, previewDealerArve, saveArvePricingDecision } from '../api';
 import { useAuth } from '@clerk/clerk-react';
 import {
   getDraft,
@@ -18,7 +18,7 @@ import {
 } from '../constants/carOptions';
 import SelectableDropdown from '../components/SelectableDropdown';
 import AddressAutocomplete from '../components/AddressAutocomplete';
-import { downloadCarQrCode } from "../utils/qrCode";
+import { optimizeImageFileToDataURL } from '../utils/imageOptimization';
 import ArvePricingLoading from '../components/Arve/ArvePricingLoading';
 import ArvePricingModal from '../components/Arve/ArvePricingModal';
 import type { ArvePricingAnalysis } from '../types/arve';
@@ -173,7 +173,9 @@ function OfferPriceInputBlock({
   );
 }
 
-export default function CarNew() {
+type CarNewProps = { valuationOnly?: boolean };
+
+export default function CarNew({ valuationOnly = false }: CarNewProps) {
   const nav = useNavigate();
   const [params] = useSearchParams();
   const draftId = params.get('draft') || '';
@@ -193,6 +195,7 @@ export default function CarNew() {
   const [offerPrice2, setOfferPrice2] = useState<number | ''>('');
   const [offerPrice3, setOfferPrice3] = useState<number | ''>('');
   const [acceptedPricesOpen, setAcceptedPricesOpen] = useState(true);
+  const [audience, setAudience] = useState<'PRIVATE' | 'DEALERS' | 'BOTH'>('BOTH');
   const [locationText, setLocationText] = useState('');
   const [city, setCity] = useState('');
   const [latitude, setLatitude] = useState<number | null>(null);
@@ -220,6 +223,8 @@ export default function CarNew() {
   const [arveLoading, setArveLoading] = useState(false);
   const [arveDecisionBusy, setArveDecisionBusy] = useState(false);
   const [arveDecisionError, setArveDecisionError] = useState<string | null>(null);
+  const [dealerProfile, setDealerProfile] = useState<any>(null);
+  const [arveEvaluatedAt, setArveEvaluatedAt] = useState<Date | null>(null);
 
   const inputRef = useRef<HTMLInputElement | null>(null);
 
@@ -227,6 +232,23 @@ export default function CarNew() {
     const list = CAR_MODELS_BY_BRAND_KEY[make] || [];
     return list.map((m) => ({ key: m, label: m }));
   }, [make]);
+
+  useEffect(() => {
+    let cancelled = false;
+    (async () => {
+      try {
+        const token = await getToken();
+        if (!token) return;
+        const { data } = await http.get('/dealers/me', {
+          headers: { Authorization: `Bearer ${token}` },
+        });
+        if (!cancelled) setDealerProfile(data?.dealer ?? null);
+      } catch (error) {
+        console.error('Errore caricamento intestazione concessionaria:', error);
+      }
+    })();
+    return () => { cancelled = true; };
+  }, [valuationOnly, getToken]);
 
   useEffect(() => {
     if (!make) {
@@ -329,14 +351,18 @@ export default function CarNew() {
     if (!make.trim()) list.push('make');
     if (!model.trim()) list.push('model');
     if (!Number.isFinite(Number(year)) || Number(year) <= 0) list.push('year');
-    if (!locationText.trim()) list.push('locationText');
-    if (!city.trim()) list.push('city');
+    if (!valuationOnly) {
+      if (!locationText.trim()) list.push('locationText');
+      if (!city.trim()) list.push('city');
+    }
     if (!fuelType.trim()) list.push('fuelType');
     if (!transmission.trim()) list.push('transmission');
     if (!Array.isArray(photos) || photos.length === 0) list.push('photos');
-    if (offerPrice1 === '' || Number(offerPrice1) <= 0) list.push('offerPrice1');
-    if (offerPrice2 === '' || Number(offerPrice2) <= 0) list.push('offerPrice2');
-    if (offerPrice3 === '' || Number(offerPrice3) <= 0) list.push('offerPrice3');
+    if (!valuationOnly) {
+      if (offerPrice1 === '' || Number(offerPrice1) <= 0) list.push('offerPrice1');
+      if (offerPrice2 === '' || Number(offerPrice2) <= 0) list.push('offerPrice2');
+      if (offerPrice3 === '' || Number(offerPrice3) <= 0) list.push('offerPrice3');
+    }
 
     return list;
   }
@@ -355,7 +381,7 @@ export default function CarNew() {
     const arr: string[] = [];
 
     for (const f of Array.from(files)) {
-      const dataUrl = await fileToDataURL(f);
+      const dataUrl = await optimizeImageFileToDataURL(f);
       arr.push(dataUrl);
     }
 
@@ -401,6 +427,7 @@ export default function CarNew() {
       offerPrice1: offerPrice1 === '' ? undefined : Number(offerPrice1),
       offerPrice2: offerPrice2 === '' ? undefined : Number(offerPrice2),
       offerPrice3: offerPrice3 === '' ? undefined : Number(offerPrice3),
+      audience,
       locationText: locationText.trim(),
       city: city.trim(),
       latitude: latitude ?? undefined,
@@ -416,6 +443,56 @@ export default function CarNew() {
       trimLevel: trimLevel.trim() || undefined,
       missingRequiredFields: missing,
     };
+  }
+
+  async function onEvaluateDealerArve() {
+    setErr(null);
+    setOk(null);
+    setArveAnalysis(null);
+    setArveEvaluatedAt(null);
+    const missing = getMissingRequiredFields();
+    setMissingFields(missing);
+    if (missing.length) {
+      setHighlightMissing(true);
+      setShowPopup(true);
+      return;
+    }
+
+    try {
+      const token = await getToken();
+      if (!token) {
+        setErr('Non sei autenticato.');
+        return;
+      }
+      setArveLoading(true);
+      const payload = buildPayload([]);
+      const analysis = await previewDealerArve({
+        make: payload.make,
+        model: payload.model,
+        title: payload.title,
+        year: payload.year,
+        mileageKm: payload.mileageKm ?? null,
+        fuelType: payload.fuelType,
+        transmission: payload.transmission,
+        horsepower: payload.horsepower ?? null,
+        engine: payload.engine ?? null,
+        trimLevel: payload.trimLevel ?? null,
+        color: payload.color ?? null,
+        drivetrain: payload.drivetrain ?? null,
+        city: '',
+        isPeriziata: false,
+        priceEur: payload.priceEur ?? null,
+        coverUrl: payload.coverUrl ?? photos[0] ?? null,
+      }, token);
+      setArveAnalysis(analysis);
+      setArveEvaluatedAt(new Date());
+      setOk('Valutazione ARVE aggiornata. I dati non sono stati salvati come annuncio.');
+    } catch (error: any) {
+      console.error('Errore anteprima ARVE concessionario:', error);
+      setErr(error?.response?.data?.error || error?.message || 'ARVE non è disponibile in questo momento.');
+    } finally {
+      setArveLoading(false);
+    }
   }
 
   async function onSave() {
@@ -467,19 +544,6 @@ export default function CarNew() {
 
       if (draftId) removeDraft(draftId);
 
-      try {
-        if (data?.qrUrl) {
-          await downloadCarQrCode({
-            qrUrl: data.qrUrl,
-            carId: data.id,
-            make: data.make,
-            model: data.model,
-          });
-        }
-      } catch (qrError) {
-        console.error('Errore download QR:', qrError);
-      }
-
       setOk(`Auto salvata (#${data.id}). ARVE sta calcolando i prezzi…`);
 
       try {
@@ -505,7 +569,16 @@ export default function CarNew() {
       if (e?.response?.data?.code === 'DEALER_SUBSCRIPTION_REQUIRED') {
         setDealerPlanLimitReached(true);
         setOk(null);
-        setErr('Per pubblicare auto come concessionaria devi attivare il piano STARTER o ADVANCED.');
+        setErr('Per pubblicare auto come concessionaria devi attivare un piano concessionario.');
+        return;
+      }
+
+      if (e?.response?.data?.code === 'PRIVATE_CAR_LIMIT_REACHED') {
+        setOk(null);
+        setErr(
+          e?.response?.data?.error ||
+            'Hai troppe auto vendine alcune per inserirne di nuove, oppure elimina quelle che non riesci a vendere!'
+        );
         return;
       }
 
@@ -566,7 +639,7 @@ export default function CarNew() {
     <div>
       {arveLoading && <ArvePricingLoading />}
 
-      {arveAnalysis && (
+      {!valuationOnly && arveAnalysis && (
         <ArvePricingModal
           analysis={arveAnalysis}
           busy={arveDecisionBusy}
@@ -595,11 +668,13 @@ export default function CarNew() {
       </button>
 
       <h1 className="h1" style={{ marginTop: 10 }}>
-        {draftId ? 'Modifica bozza' : 'Nuovo veicolo'}
+        {valuationOnly ? 'Calcolatore ARVE' : draftId ? 'Modifica bozza' : 'Nuovo veicolo'}
       </h1>
 
       <p className="muted">
-        Compila i campi. Se il DB non è raggiungibile, salviamo una bozza locale.
+        {valuationOnly
+          ? 'Inserisci i dati e le foto del veicolo per ottenere una valutazione ARVE senza creare un annuncio.'
+          : 'Compila i campi. Se il DB non è raggiungibile, salviamo una bozza locale.'}
       </p>
 
       {highlightMissing && missingFields.length > 0 && (
@@ -643,12 +718,14 @@ export default function CarNew() {
                 />
               </div>
 
-              <input
-                className="input"
-                placeholder="Titolo annuncio"
-                value={title}
-                onChange={(e) => setTitle(e.target.value)}
-              />
+              {!valuationOnly && (
+                <input
+                  className="input"
+                  placeholder="Titolo annuncio"
+                  value={title}
+                  onChange={(e) => setTitle(e.target.value)}
+                />
+              )}
 
               <input
                 className={getFieldClass('year')}
@@ -658,31 +735,35 @@ export default function CarNew() {
                 onChange={(e) => setYear(parseInt(e.target.value || '0', 10))}
               />
 
-              <div style={{ width: '100%' }}>
-                <AddressAutocomplete
-                  value={locationText}
-                  onChange={(value) => {
-                    setLocationText(value);
-                    setLatitude(null);
-                    setLongitude(null);
-                  }}
-                  onSelect={({ locationText, city, latitude, longitude }) => {
-                    setLocationText(locationText);
-                    setCity(city || '');
-                    setLatitude(typeof latitude === 'number' ? latitude : null);
-                    setLongitude(typeof longitude === 'number' ? longitude : null);
-                  }}
-                  placeholder="Indirizzo (es. Via Roma 10) *"
-                  className={hasFieldError('locationText') ? 'ascari-input-error' : ''}
-                />
-              </div>
+              {!valuationOnly && (
+                <>
+                  <div style={{ width: '100%' }}>
+                    <AddressAutocomplete
+                      value={locationText}
+                      onChange={(value) => {
+                        setLocationText(value);
+                        setLatitude(null);
+                        setLongitude(null);
+                      }}
+                      onSelect={({ locationText, city, latitude, longitude }) => {
+                        setLocationText(locationText);
+                        setCity(city || '');
+                        setLatitude(typeof latitude === 'number' ? latitude : null);
+                        setLongitude(typeof longitude === 'number' ? longitude : null);
+                      }}
+                      placeholder="Indirizzo (es. Via Roma 10) *"
+                      className={hasFieldError('locationText') ? 'ascari-input-error' : ''}
+                    />
+                  </div>
 
-              <input
-                className={getFieldClass('city')}
-                placeholder="Città *"
-                value={city}
-                onChange={(e) => setCity(e.target.value)}
-              />
+                  <input
+                    className={getFieldClass('city')}
+                    placeholder="Città *"
+                    value={city}
+                    onChange={(e) => setCity(e.target.value)}
+                  />
+                </>
+              )}
 
               <div style={{ width: '100%', marginTop: 10 }}>
                 <label className="muted">Carburante *</label>
@@ -727,18 +808,20 @@ export default function CarNew() {
               />
             </div>
 
-            <textarea
-              className="input"
-              placeholder="Descrizione"
-              value={description}
-              onChange={(e) => setDescription(e.target.value)}
-              style={{
-                width: '100%',
-                height: 100,
-                marginTop: 10,
-                padding: 10,
-              }}
-            />
+            {!valuationOnly && (
+              <textarea
+                className="input"
+                placeholder="Descrizione"
+                value={description}
+                onChange={(e) => setDescription(e.target.value)}
+                style={{
+                  width: '100%',
+                  height: 100,
+                  marginTop: 10,
+                  padding: 10,
+                }}
+              />
+            )}
           </div>
         </section>
 
@@ -773,7 +856,7 @@ export default function CarNew() {
             <div className="grid">
               {photos.map((src, i) => (
                 <div key={i} className="card">
-                  <img src={src} style={{ width: '100%', display: 'block' }} />
+                  <img src={src} alt={`Foto auto ${i + 1}`} loading="lazy" decoding="async" style={{ width: '100%', display: 'block' }} />
                   <div className="card-body">
                     <div className="row space">
                       <small className="muted">{i === 0 ? '#1' : '#' + (i + 1)}</small>
@@ -788,7 +871,7 @@ export default function CarNew() {
           </div>
         </section>
 
-        <section
+        {!valuationOnly && <section
           className={`card ascari-accepted-prices-card ${
             hasFieldError('offerPrice1') ||
             hasFieldError('offerPrice2') ||
@@ -801,9 +884,9 @@ export default function CarNew() {
           <div className="card-body">
             <div className="ascari-accepted-prices-header">
               <div>
-                <h3>Prezzi accettati *</h3>
+                <h3>Prezzi accettati * <span title="Prezzo rapido: favorisce una vendita veloce. Prezzo medio: soglia prudente per il venditore. Prezzo democratico: prezzo equilibrato e competitivo." aria-label="Informazioni sui tre prezzi" style={{ display: 'inline-flex', alignItems: 'center', justifyContent: 'center', width: 20, height: 20, borderRadius: '50%', border: '1px solid currentColor', fontSize: 13, cursor: 'help' }}>i</span></h3>
                 <p className="muted">
-                  Inserisci i 3 prezzi che sei disposto ad accettare.
+                  Scegli i tuoi prezzi oppure applica i tre prezzi suggeriti da ARVE dopo la valutazione.
                 </p>
               </div>
 
@@ -856,8 +939,29 @@ export default function CarNew() {
               </div>
             )}
           </div>
-        </section>
+        </section>}
       </div>
+
+      {!valuationOnly && dealerProfile && (
+        <section className="card" style={{ marginTop: 16 }}>
+          <div className="card-body">
+            <h3 style={{ marginTop: 0 }}>Chi può vedere questa auto?</h3>
+            <div className="row" style={{ gap: 16, flexWrap: 'wrap' }}>
+              {([
+                ['PRIVATE', 'Solo privati'],
+                ['DEALERS', 'Solo concessionari'],
+                ['BOTH', 'Privati e concessionari'],
+              ] as const).map(([value, label]) => (
+                <label key={value} style={{ display: 'inline-flex', alignItems: 'center', gap: 8 }}>
+                  <input type="radio" name="car-audience" value={value} checked={audience === value} onChange={() => setAudience(value)} />
+                  {label}
+                </label>
+              ))}
+            </div>
+            <p className="muted">La scelta si applica alla visibilità della card e delle sue anteprime.</p>
+          </div>
+        </section>
+      )}
 
       <AdditionalFields
         data={{
@@ -882,22 +986,76 @@ export default function CarNew() {
         }}
       />
 
+      {valuationOnly && arveAnalysis && (
+        <section className="card dealer-arve-result" style={{ marginTop: 16 }}>
+          <div className="card-body">
+            <div className="dealer-arve-result-heading">
+              <div>
+                <span className="arve-kicker">Automotive Real Value Engine</span>
+                <h2>Valutazione concessionario</h2>
+              </div>
+              <strong className="dealer-arve-price">{formatAscariEuro(arveAnalysis.dealerPurchasePrice)}</strong>
+            </div>
+            <p className="muted">Prezzo ARVE di ritiro · fascia stimata {formatAscariEuro(arveAnalysis.dealerMarketMin)} – {formatAscariEuro(arveAnalysis.dealerMarketMax)}</p>
+            <p>{arveAnalysis.message}</p>
+            <div className="dealer-arve-metrics">
+              <span>Affidabilità: <strong>{Math.round((arveAnalysis.dealerConfidence || 0) * 100)}%</strong></span>
+              <span>Riferimenti dealer: <strong>{arveAnalysis.dealerReferenceMatchesCount}</strong></span>
+              {arveEvaluatedAt && <span>Calcolata: <strong>{arveEvaluatedAt.toLocaleString('it-IT')}</strong></span>}
+            </div>
+            <div className="row dealer-arve-actions">
+              <button className="btn secondary" type="button" onClick={onEvaluateDealerArve} disabled={arveLoading}>Rigenera valutazione</button>
+              <button className="btn" type="button" onClick={() => window.print()}>Stampa / Salva PDF</button>
+            </div>
+          </div>
+        </section>
+      )}
+
+      {valuationOnly && arveAnalysis && (
+        <section className="arve-print-summary" aria-hidden="true">
+          <header className="arve-print-dealer-header">
+            {dealerProfile?.logoUrl && <img src={dealerProfile.logoUrl} alt="Logo concessionaria" />}
+            <div>
+              <h1>{dealerProfile?.businessName || dealerProfile?.dealerName || 'Concessionaria'}</h1>
+              <p>{[dealerProfile?.address, dealerProfile?.city, dealerProfile?.province].filter(Boolean).join(', ')}</p>
+              <p>{[dealerProfile?.email, dealerProfile?.phone, dealerProfile?.website].filter(Boolean).join(' · ')}</p>
+            </div>
+          </header>
+          <h2>Scheda valutazione ARVE</h2>
+          <div className="arve-print-car-details">
+            <p><strong>Veicolo:</strong> {make} {model} {year}</p>
+            <p><strong>Marca e modello:</strong> {make} {model} · <strong>Anno:</strong> {year}</p>
+            <p><strong>Carburante:</strong> {fuelType || '—'} · <strong>Cambio:</strong> {transmission || '—'}</p>
+            <p><strong>Chilometri:</strong> {mileageKm === '' ? '—' : `${Number(mileageKm).toLocaleString('it-IT')} km`} · <strong>Potenza:</strong> {horsepower === '' ? '—' : `${horsepower} CV`}</p>
+            <p><strong>Allestimento:</strong> {trimLevel || '—'} · <strong>Motore:</strong> {engine || '—'}</p>
+            <p><strong>Colore:</strong> {color || '—'} · <strong>Trasmissione:</strong> {drivetrain || '—'}</p>
+            <p><strong>Posti:</strong> {seats === '' ? '—' : seats} · <strong>Porte:</strong> {doors === '' ? '—' : doors} · <strong>Coppia:</strong> {torqueNm === '' ? '—' : `${torqueNm} Nm`}</p>
+            <p><strong>Prezzo indicato:</strong> {priceEur === '' ? '—' : formatAscariEuro(Number(priceEur))}</p>
+          </div>
+          <div className="arve-print-photos">
+            {photos.map((photo, index) => <img key={index} src={photo} alt={`Foto veicolo ${index + 1}`} />)}
+          </div>
+          <div className="arve-print-price">
+            <span>Prezzo ARVE di ritiro concessionario</span>
+            <strong>{formatAscariEuro(arveAnalysis.dealerPurchasePrice)}</strong>
+            <small>Fascia stimata: {formatAscariEuro(arveAnalysis.dealerMarketMin)} – {formatAscariEuro(arveAnalysis.dealerMarketMax)} · Affidabilità {Math.round((arveAnalysis.dealerConfidence || 0) * 100)}%</small>
+          </div>
+          <p className="arve-print-note">{arveAnalysis.message}</p>
+          <footer className="arve-print-footer"><img src="/logos/logocut.png" alt="ASCARI" /><span>ASCARI · Valutazione generata il {arveEvaluatedAt?.toLocaleString('it-IT')}</span></footer>
+        </section>
+      )}
+
       <div className="row" style={{ marginTop: 14, justifyContent: 'flex-end' }}>
-        <button className="btn" onClick={onSave} disabled={arveLoading || arveDecisionBusy}>
-          {arveLoading ? 'ARVE sta analizzando…' : 'Salva'}
-        </button>
+        {valuationOnly ? (
+          <button className="btn" onClick={onEvaluateDealerArve} disabled={arveLoading}>
+            {arveLoading ? 'ARVE sta analizzando…' : arveAnalysis ? 'Rigenera valutazione' : 'Calcola valutazione'}
+          </button>
+        ) : (
+          <button className="btn" onClick={onSave} disabled={arveLoading || arveDecisionBusy}>
+            {arveLoading ? 'ARVE sta analizzando…' : 'Salva'}
+          </button>
+        )}
       </div>
     </div>
   );
-}
-
-function fileToDataURL(f: File): Promise<string> {
-  return new Promise((resolve, reject) => {
-    const r = new FileReader();
-
-    r.onload = () => resolve(String(r.result));
-    r.onerror = () => reject(r.error || new Error('Errore nella lettura del file'));
-
-    r.readAsDataURL(f);
-  });
 }

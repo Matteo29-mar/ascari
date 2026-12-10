@@ -166,6 +166,18 @@ export async function getDealerPlanState(
   options?: { reconcile?: boolean }
 ) {
   const { dealer, subscription } = await ensureDealerSubscription(userId);
+  if (
+    subscription.status === "TRIALING" &&
+    subscription.trialEndsAt &&
+    subscription.trialEndsAt <= new Date() &&
+    !subscription.stripeSubscriptionId
+  ) {
+    await prisma.dealerSubscription.update({
+      where: { id: subscription.id },
+      data: { status: "INACTIVE" },
+    });
+    subscription.status = "INACTIVE";
+  }
   const effectivePlan = effectivePlanFromRecord({
     plan: subscription.plan as DealerPlanCode,
     status: subscription.status as DealerSubscriptionStatusCode,
@@ -214,6 +226,13 @@ export async function getDealerPlanState(
   ]);
 
   const definition = effectivePlan ? getDealerPlans()[effectivePlan] : null;
+  const activeDeviceAddons = effectivePlan
+    ? await prisma.dealerAddonPurchase.aggregate({
+        where: { dealerProfileId: dealer.id, type: "DEVICE", validUntil: { gt: new Date() } },
+        _sum: { quantity: true },
+      })
+    : { _sum: { quantity: 0 } };
+  const maxDevices = (definition?.maxDevices ?? 0) + (activeDeviceAddons._sum.quantity || 0);
 
   return {
     dealer,
@@ -223,16 +242,23 @@ export async function getDealerPlanState(
     status: subscription.status as DealerSubscriptionStatusCode,
     subscriptionRequired: effectivePlan === null,
     maxActiveCars: definition?.maxActiveCars ?? 0,
-    maxDevices: definition?.maxDevices ?? 0,
+    maxDevices,
     statsEnabled: definition?.statsEnabled ?? false,
     activeCars,
     suspendedCars,
     totalCars,
     activeDevices,
     remainingDevices: definition
-      ? Math.max(definition.maxDevices - activeDevices, 0)
+      ? Math.max(maxDevices - activeDevices, 0)
       : 0,
-    remainingSlots: definition ? null : 0,
+    remainingSlots: definition?.maxActiveCars == null
+      ? (definition ? null : 0)
+      : Math.max(definition.maxActiveCars - activeCars, 0),
+    monthlyArveTokens: definition?.monthlyArveTokens ?? 0,
+    trialStartedAt: subscription.trialStartedAt,
+    trialEndsAt: subscription.trialEndsAt,
+    selectedPlan: subscription.selectedPlan,
+    trialActive: subscription.status === "TRIALING" && !!subscription.trialEndsAt && subscription.trialEndsAt > new Date(),
   };
 }
 
@@ -255,13 +281,14 @@ export async function checkDealerCarCreationLimit(userId: string) {
   }
 
   const state = await getDealerPlanState(userId);
+  const limit = state.maxActiveCars;
   return {
     isDealer: true,
-    allowed: !!state.plan,
+    allowed: !!state.plan && (limit == null || state.activeCars < limit),
     plan: state.plan,
-    limit: null,
+    limit,
     used: state.activeCars,
-    remaining: null,
+    remaining: state.remainingSlots,
     subscriptionRequired: state.subscriptionRequired,
   };
 }
@@ -282,7 +309,7 @@ export async function registerDealerDevice(params: {
   const state = await getDealerPlanState(params.userId, { reconcile: false });
   if (!state.plan) {
     const error: any = new Error(
-      "Scegli e attiva STARTER o ADVANCED prima di collegare dispositivi."
+      "Scegli e attiva un piano concessionario prima di collegare dispositivi."
     );
     error.status = 402;
     error.code = "DEALER_SUBSCRIPTION_REQUIRED";
@@ -299,6 +326,18 @@ export async function registerDealerDevice(params: {
   });
 
   if (existing && !existing.revokedAt) {
+    const activeDevices = await prisma.dealerDevice.findMany({
+      where: { dealerProfileId: state.dealer.id, revokedAt: null },
+      orderBy: [{ createdAt: "asc" }, { id: "asc" }],
+      select: { id: true },
+    });
+    const allowedDeviceIds = new Set(activeDevices.slice(0, state.maxDevices).map((device) => device.id));
+    if (activeDevices.length > state.maxDevices && !allowedDeviceIds.has(existing.id)) {
+      const error: any = new Error(`Il pacchetto extra dispositivo è scaduto. Il piano consente ${state.maxDevices} dispositivi: revoca quelli non utilizzati da I miei piani.`);
+      error.status = 403;
+      error.code = "DEALER_DEVICE_LIMIT_REACHED";
+      throw error;
+    }
     const device = await prisma.dealerDevice.update({
       where: { id: existing.id },
       data: {
@@ -319,7 +358,7 @@ export async function registerDealerDevice(params: {
 
   if (activeDevices >= state.maxDevices) {
     const error: any = new Error(
-      `Hai raggiunto il limite di ${state.maxDevices} dispositivi del piano ${state.plan}. Revoca un dispositivo o passa ad ADVANCED.`
+      `Hai raggiunto il limite di ${state.maxDevices} dispositivi. Revoca un dispositivo o acquista uno spazio dispositivo per il mese.`
     );
     error.status = 403;
     error.code = "DEALER_DEVICE_LIMIT_REACHED";
@@ -389,7 +428,7 @@ export async function syncDealerSubscriptionFromStripe(
   }
 
   const metadataIsValid =
-    metadataPlan === "STARTER" || metadataPlan === "ADVANCED"
+    metadataPlan === "STARTER" || metadataPlan === "MIDDLE" || metadataPlan === "ADVANCED"
       ? (metadataPlan as DealerPlanCode)
       : null;
   const recognizedPlan = pricePlan || metadataIsValid;
@@ -407,7 +446,10 @@ export async function syncDealerSubscriptionFromStripe(
     where: { id: existing.id },
     data: {
       plan,
+      selectedPlan: recognizedPlan ? plan : existing.selectedPlan,
       status: localStatus,
+      ...(subscription.trial_start ? { trialStartedAt: toDate(subscription.trial_start) } : {}),
+      ...(subscription.trial_end ? { trialEndsAt: toDate(subscription.trial_end) } : {}),
       stripeCustomerId: customerId || existing.stripeCustomerId,
       stripeSubscriptionId: subscription.id,
       stripePriceId: priceId,

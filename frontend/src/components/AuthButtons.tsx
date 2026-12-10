@@ -75,6 +75,14 @@ export function AuthButtons() {
                 />
               )}
 
+              {isDealer && (
+                <UserButton.Action
+                  label="Calcolatore ARVE"
+                  labelIcon={<span style={{ fontSize: 16 }}>🚘</span>}
+                  onClick={() => navigate("/dealer/arve-calculator")}
+                />
+              )}
+
               {!isInspector && (
                 <UserButton.Action
                   label="Storico"

@@ -133,8 +133,8 @@ export async function analyzeWithOpenAI(params: {
     throw new Error("OPENAI_API_KEY non configurata");
   }
 
-  const model = process.env.OPENAI_MODEL?.trim() || "gpt-5-mini";
-  const promptVersion = process.env.ARVE_PROMPT_VERSION || "ascari-arve-v2";
+  const model = process.env.OPENAI_MODEL?.trim() || "gpt-6-luna";
+  const promptVersion = process.env.ARVE_PROMPT_VERSION || "ascari-arve-v3";
   const timeoutMs = Math.max(
     5_000,
     Number(process.env.ARVE_ANALYSIS_TIMEOUT_MS || 25_000)
@@ -183,7 +183,8 @@ export async function analyzeWithOpenAI(params: {
   if (
     visionEnabled &&
     params.input.coverUrl &&
-    /^https?:\/\//i.test(params.input.coverUrl)
+    (/^https?:\/\//i.test(params.input.coverUrl) ||
+      /^data:image\/(?:jpeg|png|webp);base64,/i.test(params.input.coverUrl))
   ) {
     content.push({
       type: "input_image",
@@ -203,9 +204,11 @@ export async function analyzeWithOpenAI(params: {
         "Mantieni i due canali separati: arveDealerReference serve soltanto al prezzo dealer e non deve abbassare i tre prezzi retail per privati.",
         "Ordine di affidabilità: vendita reale > offerta realmente accettata > riferimento Excel VERIFIED > riferimento Excel AGGREGATED > annuncio attivo > riferimento Excel MODEL_ESTIMATE > TO_VALIDATE.",
         "Non usare mai una precedente previsione ARVE come prova che quel prezzo sia corretto.",
+        "publishedPriceEur è soltanto il prezzo richiesto dal venditore: non è una prova di mercato e non deve diventare il limite minimo o massimo della stima ARVE.",
+        "originalOfferPricesEur sono prezzi inseriti o già mostrati nell'annuncio: non usarli come comparabili né come ancora per la nuova valutazione.",
         "Se il foglio contiene una combinazione alimentazione/modello poco credibile o marcata TO_VALIDATE/MODEL_ESTIMATE, abbassa il peso e la confidence.",
         "Correggi mentalmente le differenze di anno, chilometri, alimentazione, cambio, potenza, allestimento, città e presenza di perizia.",
-        "Confronta anche i tre prezzi inseriti dall'utente con il valore di mercato risultante.",
+        "Se i prezzi inseriti dall'utente sono molto diversi dal valore stimato, segnalalo nella motivazione senza spostare la valutazione verso quei prezzi.",
         "Mantieni sempre quickSalePrice < reservePrice < democraticPrice e marketMin <= quickSalePrice <= democraticPrice <= marketMax.",
         "Mantieni dealerMarketMin <= dealerPurchasePrice <= dealerMarketMax. Il prezzo dealer rappresenta un ritiro professionale e normalmente non deve superare quickSalePrice.",
         "La motivazione deve essere breve, trasparente e comprensibile; cita in modo generico 'base prezzi ARVE' e/o 'dati ASCARI' senza inventare fonti.",

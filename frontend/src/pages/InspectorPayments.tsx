@@ -153,7 +153,7 @@ export default function InspectorPayments() {
       <h1 className="h1">Pagamenti periziatore</h1>
       <p className="muted" style={{ lineHeight: 1.7 }}>
         Collega Stripe per ricevere i cashout delle perizie completate su Ascari.
-        Ogni resoconto completato può generare un cashout da 120€.
+        Ogni report completato può generare un cashout da 120€.
       </p>
 
       <div className="card" style={{ marginTop: 18 }}>
@@ -302,11 +302,11 @@ export default function InspectorPayments() {
                     <div style={{ fontWeight: 800 }}>
                       {c.report?.car
                         ? `${c.report.car.make} ${c.report.car.model} (${c.report.car.year})`
-                        : `Resoconto #${c.report?.id ?? "-"}`}
+                        : `Report #${c.report?.id ?? "-"}`}
                     </div>
 
                     <div className="muted" style={{ marginTop: 4 }}>
-                      {c.report?.title || "Cashout resoconto perizia"}
+                      {c.report?.title || "Cashout report perizia"}
                     </div>
 
                     <div style={{ marginTop: 5, opacity: 0.78 }}>

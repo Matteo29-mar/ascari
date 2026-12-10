@@ -90,6 +90,8 @@ export default function CarAlternativeCard({ car, onClick }: Props) {
         <img
           src={getImage(car)}
           alt={title}
+          loading="lazy"
+          decoding="async"
           style={{
             width: "100%",
             height: "100%",

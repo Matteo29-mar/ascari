@@ -12,6 +12,8 @@ type AscariPopupProps = {
   closeOnBackdrop?: boolean;
   loading?: boolean;
   showCloseButton?: boolean;
+  confirmDisabled?: boolean;
+  dangerConfirm?: boolean;
   maxWidth?: number;
   children?: React.ReactNode;
 };
@@ -28,6 +30,8 @@ export default function AscariPopup({
   closeOnBackdrop = true,
   loading = false,
   showCloseButton = true,
+  confirmDisabled = false,
+  dangerConfirm = false,
   maxWidth = 500,
   children,
 }: AscariPopupProps) {
@@ -146,7 +150,7 @@ export default function AscariPopup({
         }}
       >
         {showCloseButton && (
-          <button
+      <button
             type="button"
             onClick={handleSecondaryAction}
             disabled={loading}
@@ -276,14 +280,14 @@ export default function AscariPopup({
               minWidth: 140,
               flex: "1 1 160px",
               width: isConfirmMode ? "auto" : "100%",
-              background: palette.buttonBg,
-              color: palette.buttonColor,
+              background: dangerConfirm ? (confirmDisabled ? "#7f1d1d" : "#dc2626") : palette.buttonBg,
+              color: dangerConfirm ? "#fff" : palette.buttonColor,
               border: "none",
-              opacity: loading ? 0.85 : 1,
-              cursor: loading ? "not-allowed" : "pointer",
+              opacity: loading || confirmDisabled ? 0.65 : 1,
+              cursor: loading || confirmDisabled ? "not-allowed" : "pointer",
             }}
             onClick={handlePrimaryAction}
-            disabled={loading}
+            disabled={loading || confirmDisabled}
           >
             {loading ? "Attendere..." : confirmText}
           </button>

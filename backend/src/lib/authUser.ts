@@ -72,11 +72,20 @@ export async function ensureUserInDb(
   }
 
   // 2) Se non esiste per clerkId, cerco per email (account pre-esistente)
+  const blacklisted = await prisma.emailBlacklist.findFirst({
+    where: { email: resolvedEmail.toLowerCase(), expiresAt: { gt: new Date() } },
+    select: { id: true },
+  });
+  if (blacklisted) throw new Error("Questa email è temporaneamente sospesa e non può accedere ad ASCARI.");
+
   const existingByEmail = await prisma.user.findUnique({
     where: { email: resolvedEmail },
   });
 
   if (existingByEmail) {
+    if (existingByEmail.accountStatus !== "ACTIVE") {
+      throw new Error("L’account associato a questa email è sospeso. Accedi con l’account originale per saldare la perizia.");
+    }
     return await prisma.user.update({
       where: { id: existingByEmail.id },
       data: {

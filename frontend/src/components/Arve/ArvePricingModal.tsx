@@ -57,9 +57,9 @@ export default function ArvePricingModal({
           <img src={arveIcon} alt="ARVE" className="arve-modal__icon" />
           <div>
             <span className="arve-kicker">Automotive Real Value Engine</span>
-            <h2 id="arve-title">ARVE ha calcolato 4 prezzi per te</h2>
+            <h2 id="arve-title">Scegli i prezzi per la tua card</h2>
             <p>
-              Tre prezzi sono dedicati ai privati; il quarto è il prezzo di ritiro riservato ai concessionari.
+              Puoi applicare i tre prezzi ARVE di vendita oppure mantenere i tre prezzi che hai inserito. Il prezzo di ritiro concessionario è separato e non viene mostrato come prezzo di vendita.
             </p>
           </div>
         </header>
@@ -103,7 +103,7 @@ export default function ArvePricingModal({
           <ArvePriceCard
             eyebrow="Ritiro concessionario"
             title="Prezzo ARVE Dealer"
-            description="Unico prezzo di ritiro calcolato dalla base dealer. Sarà mostrato soltanto ai concessionari se accetti i suggerimenti ARVE."
+            description="Valore di ritiro stimato con il dataset dealer. È usato dal calcolatore ARVE, non come prezzo di vendita della card."
             price={analysis.dealerPurchasePrice}
             tone="dealer"
           />

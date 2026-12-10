@@ -1,9 +1,11 @@
 // frontend/src/pages/InspectorWorkshop.tsx
-import React, { useEffect, useMemo, useState } from "react";
+import React, { useEffect, useMemo, useRef, useState } from "react";
+import { useLocation } from "react-router-dom";
 import { createPortal } from "react-dom";
 import { useAuth } from "@clerk/clerk-react";
 import { http } from "../api";
 import AscariPopup from "../components/AscariPopup";
+import AddressAutocomplete from "../components/AddressAutocomplete";
 
 import FullCalendar from "@fullcalendar/react";
 import dayGridPlugin from "@fullcalendar/daygrid";
@@ -22,6 +24,8 @@ type InspectorProfile = {
   workStartMin: number;
   workEndMin: number;
   calendarConfirmedColor?: string;
+  inspectionPriceCents: number;
+  priceDescription: string;
 };
 
 type Slot = {
@@ -85,6 +89,14 @@ const COLOR_PALETTE = [
 
 export default function InspectorWorkshop() {
   const { getToken } = useAuth();
+  const location = useLocation();
+  const openedLocation = useRef<string | null>(null);
+  const [editingPrice, setEditingPrice] = useState(false);
+  const [price, setPrice] = useState("");
+  const [description, setDescription] = useState("");
+  const [priceError, setPriceError] = useState("");
+  const [savingPrice, setSavingPrice] = useState(false);
+  const descriptionField = useRef<HTMLTextAreaElement>(null);
 
   const [profile, setProfile] = useState<InspectorProfile | null>(null);
   const [slots, setSlots] = useState<Slot[]>([]);
@@ -231,6 +243,45 @@ export default function InspectorWorkshop() {
     loadAll();
     // eslint-disable-next-line react-hooks/exhaustive-deps
   }, []);
+
+  useEffect(() => {
+    if (loading || openedLocation.current === location.key) return;
+    const id = location.hash.slice(1);
+    if (id === "calendario" || id === "dati-officina") {
+      document.getElementById(id)?.scrollIntoView({ block: "start" });
+    }
+    openedLocation.current = location.key;
+  }, [loading, location.hash, location.key]);
+
+  function editPrice() {
+    if (!profile) return;
+    setPrice((profile.inspectionPriceCents / 100).toFixed(2));
+    setDescription(profile.priceDescription);
+    setPriceError("");
+    setEditingPrice(true);
+  }
+
+  async function savePrice(event: React.FormEvent) {
+    event.preventDefault();
+    const cents = Math.round(Number(price) * 100);
+    if (!Number.isSafeInteger(cents) || cents <= 0 || !description.trim()) {
+      setPriceError("Inserisci il prezzo e descrivi cosa comprende la perizia.");
+      return;
+    }
+    setSavingPrice(true);
+    setPriceError("");
+    try {
+      const headers = await authHeaders();
+      const { data } = await http.put("/inspector/me/price", {
+        inspectionPriceCents: cents, priceDescription: description.trim(),
+      }, { headers });
+      setProfile(previous => previous && { ...previous, ...data });
+      setEditingPrice(false);
+      openSuccessPopup("La nuova tariffa è disponibile per le prossime richieste.", "Costo perizia salvato");
+    } catch (e: any) {
+      setPriceError(e?.response?.data?.error || "Impossibile salvare la tariffa.");
+    } finally { setSavingPrice(false); }
+  }
 
   function handleLogoFile(file?: File | null) {
     if (!file) return;
@@ -578,7 +629,7 @@ export default function InspectorWorkshop() {
           </div>
         </section>
 
-        <section className="inspector-workshop-grid">
+        <section id="dati-officina" className="inspector-workshop-grid">
           <div className="inspector-workshop-card inspector-workshop-form-card">
             <div className="inspector-workshop-card-head">
               <div>
@@ -611,11 +662,15 @@ export default function InspectorWorkshop() {
 
               <label className="inspector-workshop-field inspector-workshop-field-full">
                 <span>Indirizzo officina</span>
-                <input
-                  className="input inspector-workshop-input"
+                <AddressAutocomplete
                   value={workshopAddress}
-                  onChange={(e) => setWorkshopAddress(e.target.value)}
+                  onChange={setWorkshopAddress}
+                  onSelect={(place) => {
+                    setWorkshopAddress(place.locationText);
+                    if (place.city) setCity(place.city);
+                  }}
                   placeholder="Es. Via Roma 10"
+                  className="input inspector-workshop-input"
                 />
               </label>
 
@@ -736,7 +791,31 @@ export default function InspectorWorkshop() {
               <button className="btn inspector-workshop-save" onClick={saveProfile} disabled={saving}>
                 {saving ? "Salvataggio..." : "Salva dati officina"}
               </button>
+              <button type="button" className="btn secondary" onClick={editPrice} disabled={!profile || editingPrice}
+                aria-expanded={editingPrice} aria-controls="inspection-price-form">Costo perizia</button>
             </div>
+            {editingPrice && (
+              <form id="inspection-price-form" className="inspection-price-form" onSubmit={savePrice}>
+                <label>Prezzo della perizia (€)
+                  <input className="input" type="number" min="0.01" step="0.01" required
+                    value={price} onChange={e => setPrice(e.target.value)} autoFocus />
+                </label>
+                <label>Cosa comprende la perizia
+                  <textarea className="input" rows={5} maxLength={2000} required ref={descriptionField}
+                    value={description} onChange={e => setDescription(e.target.value)} />
+                </label>
+                <div className="inspection-quote-actions">
+                  <button className="btn secondary" type="button" disabled={savingPrice || description.length > 1997}
+                    onClick={() => {
+                      setDescription(value => (value.trimEnd() ? value.trimEnd() + "\n" : "") + "• ");
+                      descriptionField.current?.focus();
+                    }}>Aggiungi punto elenco</button>
+                  <button className="btn" disabled={savingPrice}>{savingPrice ? "Salvataggio…" : "Salva tariffa"}</button>
+                  <button className="btn ghost" type="button" disabled={savingPrice} onClick={() => setEditingPrice(false)}>Annulla</button>
+                </div>
+                {priceError && <p role="alert">{priceError}</p>}
+              </form>
+            )}
           </div>
 
           <aside className="inspector-workshop-side">
@@ -784,7 +863,7 @@ export default function InspectorWorkshop() {
           </aside>
         </section>
 
-        <section className="inspector-workshop-card inspector-workshop-calendar-card">
+        <section id="calendario" className="inspector-workshop-card inspector-workshop-calendar-card">
           <div className="inspector-workshop-calendar-head">
             <div>
               <span className="inspector-workshop-card-badge">CALENDARIO</span>
